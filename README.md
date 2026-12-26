@@ -18,7 +18,7 @@
 
 ## 安装
 
-从 [Releases](https://github.com/Xiaozhu1619/FUJIFILM-Connect/releases) 下载 APK。首次安装需在 Android 系统中允许对应来源安装应用。请仅从本仓库的 Release 下载。
+从 [Releases](https://github.com/Xiaozhu1619/fuji-connect/releases) 下载 APK。首次安装需在 Android 系统中允许对应来源安装应用。请仅从本仓库的 Release 下载。
 
 更新记录见 [CHANGELOG.md](CHANGELOG.md)。
 
