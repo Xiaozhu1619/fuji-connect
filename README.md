@@ -1,4 +1,4 @@
-# 富士互联 · fuji-Connect
+# 富士互联 · fuji-connect
 
 一个由用户自行通过 AI 辅助编程（vibe coding）制作的非官方 Android 相机连接与照片传输工具。提供给所有人免费使用，项目不以商业盈利为目的。
 
