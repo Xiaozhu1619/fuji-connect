@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="paper">#101216</color>
+    <color name="paper_dim">#242831</color>
+    <color name="card">#1D2128</color>
+    <color name="ink">#F2F2F4</color>
+    <color name="ink2">#B5BDC8</color>
+    <color name="ink3">#959EAC</color>
+    <color name="line">#2B2D33</color>
+    <color name="tile">#23252A</color>
+    <color name="accent_red">#E5483B</color>
+    <color name="success">#35C273</color>
+    <color name="primary_btn_bg">#F2F2F4</color>
+    <color name="primary_btn_fg">#151619</color>
+    <color name="ring_track">#363D48</color>
+</resources>

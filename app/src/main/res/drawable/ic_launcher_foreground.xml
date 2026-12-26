@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- camera body outline -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M35,42 L73,42 A6,6 0 0 1 79,48 L79,68 A6,6 0 0 1 73,74 L35,74 A6,6 0 0 1 29,68 L29,48 A6,6 0 0 1 35,42 Z"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineJoin="round"
+        android:strokeWidth="3.6" />
+    <!-- lens -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,51 A7.5,7.5 0 1 1 53.99,51 Z"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="3.6" />
+    <!-- viewfinder bump -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M46,37 L62,37"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.6" />
+    <!-- accent green dot -->
+    <path
+        android:fillColor="#2FD07A"
+        android:pathData="M72.5,47 m-2.4,0 a2.4,2.4 0 1 1 4.8,0 a2.4,2.4 0 1 1 -4.8,0" />
+</vector>

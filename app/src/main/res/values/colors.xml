@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="paper">#F6F7F9</color>
+    <color name="paper_dim">#E9ECF1</color>
+    <color name="card">#FFFFFF</color>
+    <color name="ink">#15191F</color>
+    <color name="ink2">#555F6E</color>
+    <color name="ink3">#697482</color>
+    <color name="line">#DFE4E9</color>
+    <color name="tile">#E4E8EE</color>
+    <color name="accent_red">#D63A2C</color>
+    <color name="success">#109964</color>
+    <color name="primary_btn_bg">#1A1B1D</color>
+    <color name="primary_btn_fg">#FFFFFF</color>
+    <color name="ring_track">#DCE2E9</color>
+    <!-- The launcher and Recents can resolve this in their own night configuration. -->
+    <color name="icon_bg">#1A1B1D</color>
+</resources>
