@@ -7,8 +7,8 @@ SDK="${ANDROID_SDK_ROOT:-$ROOT/../.tools/sdk}"
 BT="$SDK/build-tools/35.0.0"
 PLATFORM="$SDK/platforms/android-35/android.jar"
 OUT="$ROOT/build/apk"
-VERSION_NAME="1.8.7"
-VERSION_CODE="29"
+VERSION_NAME="1.0.0"
+VERSION_CODE="30"
 
 if [ ! -f "$PLATFORM" ]; then
   echo "Android SDK not found at $SDK (need platforms/android-35 and build-tools/35.0.0)" >&2

@@ -20,6 +20,8 @@
 
 从 [Releases](https://github.com/Xiaozhu1619/FUJIFILM-Connect/releases) 下载 APK。首次安装需在 Android 系统中允许对应来源安装应用。请仅从本仓库的 Release 下载。
 
+更新记录见 [CHANGELOG.md](CHANGELOG.md)。
+
 ## 构建
 
 准备 JDK 17 或以上、Android SDK 35、Python 3 和 Bash。需要 SDK 的 `platforms/android-35` 与 `build-tools/35.0.0`。
@@ -28,4 +30,4 @@
 
 协议自测入口为 `bash test.sh`。脚本中的 Java 类路径使用 Windows 分隔符，其他系统可将类路径中的分号改为冒号。
 
-本仓库包含 Android 源码、资源、构建脚本和模拟测试源码。版本 1.8.7 使用包名 `com.fujisuper.transfer`。自行签名的 APK 无法覆盖安装由其他证书签名的版本，请先备份应用数据。
+本仓库包含 Android 源码、资源、构建脚本和模拟测试源码。版本 1.0.0 使用包名 `com.fujisuper.transfer`。自行签名的 APK 无法覆盖安装由其他证书签名的版本，请先备份应用数据。
