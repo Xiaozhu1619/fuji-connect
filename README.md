@@ -33,7 +33,7 @@
 ./gradlew :app:assembleDebug    # 调试 APK
 ```
 
-APK 输出到 `app/build/outputs/apk/debug/`。也可使用 `./docker-build.sh` 在 Docker 中执行协议自测并生成调试 APK。
+APK 输出到 `app/build/outputs/apk/debug/`。
 
 若需要生成与官方发布证书一致的 APK，请提供自有签名密钥并通过环境变量传入：
 
@@ -48,7 +48,6 @@ APK 输出到 `app/build/outputs/apk/debug/`。也可使用 `./docker-build.sh` 
 
 - `app/`：Android 应用，Kotlin + Jetpack Compose，使用 MapLibre 显示拍摄地点，用 Media3 播放视频。
 - `core/`：不依赖 Android 的纯 Java 协议与传输核心，包含蓝牙、Wi‑Fi 与 USB PTP、相机列表、缩略图、分块下载、断点续传及 EXIF 解析。
-- `docs/`：协议、蓝牙、元数据与历史 UI 文档。
-- `docker/`、`Dockerfile`、`docker-build.sh`：容器化构建环境。
+- `gradle/`、`gradlew`、`build.gradle.kts`、`settings.gradle.kts`：Gradle Wrapper 与工程构建配置。
 
 版本 1.0.27 使用包名 `com.fujisuper.transfer`（arm64-v8a），签名证书与 1.0.0 兼容，可直接覆盖安装并保留已有配对及设置。

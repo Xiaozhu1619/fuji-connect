@@ -17,13 +17,4 @@ dist/
 
 # IDE
 .idea/
-
-# XApp data and working archives
-apk/
-*.tgz
 .DS_Store
-docs/backup-*/
-docs/removed-by-compose/
-docs/film-raw/
-docs/*.bak-*
-extract_apk.sh
