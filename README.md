@@ -51,10 +51,6 @@
 | 西文与数字 | [Manrope](https://github.com/googlefonts/manrope) | The Manrope Project Authors · [SIL OFL 1.1](app/src/main/assets/licenses/Manrope-OFL.txt) |
 | 中文 | [思源黑体 Source Han Sans CN](https://github.com/adobe-fonts/source-han-sans) | Adobe · [SIL OFL 1.1](app/src/main/assets/licenses/SourceHanSans-OFL.txt) |
 
-## Contributors
-
-- WENQIIAN MAI（[Mikeson-D](https://github.com/Mikeson-D)）
-
 ## 非官方声明
 
 本项目与富士胶片（FUJIFILM）及其关联公司无隶属、合作、授权或背书关系。相关名称、商标、第三方标识及产品图归各自权利人所有。应用图标中的 LAJIFILM 为非官方设计。
