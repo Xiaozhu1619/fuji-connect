@@ -10,11 +10,13 @@
 
 ## 功能
 
-- 蓝牙配对与相机 Wi-Fi 连接
-- 双卡相册浏览、预览、多选与原图下载
-- 分块传输与断点续传
-- 实时取景与远程快门
-- Android 10 及以上
+- 蓝牙配对与相机 Wi‑Fi 连接，支持手动 Wi‑Fi 和 USB PTP 连接。
+- 双卡相册浏览、日期与卡槽筛选、照片预览、多选和原图下载。
+- JPG、RAW、视频浏览与视频播放；照片位置可在地图中查看。
+- 分块传输、断点续传、实时下载进度与单张／整体传输状态。
+- 浅色、深色与跟随系统三种外观，支持中文与英文界面。
+- 可自定义保存目录、屏幕常亮、后台保活提示及应用内更新检查。
+- Android 10 及以上（minSdk 29，目标 Android 15）。
 
 ## 安装
 
@@ -24,10 +26,29 @@
 
 ## 构建
 
-准备 JDK 17 或以上、Android SDK 35、Python 3 和 Bash。需要 SDK 的 `platforms/android-35` 与 `build-tools/35.0.0`。
+需要 JDK 17 和 Android SDK（compileSdk 36）。项目使用 Gradle Wrapper，可直接运行：
 
-设置 `ANDROID_SDK_ROOT` 为 SDK 路径。自行准备 Android 签名密钥，设置 `ANDROID_KEYSTORE`、`ANDROID_KEY_ALIAS`、`ANDROID_STORE_PASS` 和 `ANDROID_KEY_PASS` 后执行 `bash build.sh`。密钥和密码请勿提交到仓库。
+```bash
+./gradlew :core:selfTest        # 模拟富士相机的协议自测
+./gradlew :app:assembleDebug    # 调试 APK
+```
 
-协议自测入口为 `bash test.sh`。脚本中的 Java 类路径使用 Windows 分隔符，其他系统可将类路径中的分号改为冒号。
+APK 输出到 `app/build/outputs/apk/debug/`。也可使用 `./docker-build.sh` 在 Docker 中执行协议自测并生成调试 APK。
 
-本仓库包含 Android 源码、资源、构建脚本和模拟测试源码。版本 1.0.0 使用包名 `com.fujisuper.transfer`。自行签名的 APK 无法覆盖安装由其他证书签名的版本，请先备份应用数据。
+若需要生成与官方发布证书一致的 APK，请提供自有签名密钥并通过环境变量传入：
+
+- `ANDROID_KEYSTORE`：密钥文件路径
+- `ANDROID_KEY_ALIAS`
+- `ANDROID_STORE_PASS`
+- `ANDROID_KEY_PASS`
+
+未提供密钥时，Gradle 使用标准的本地调试签名。密钥与密码不得提交到仓库；自行签名的 APK 无法覆盖安装由其他证书签名的版本，升级前请先备份应用数据。
+
+## 仓库结构
+
+- `app/`：Android 应用，Kotlin + Jetpack Compose，使用 MapLibre 显示拍摄地点，用 Media3 播放视频。
+- `core/`：不依赖 Android 的纯 Java 协议与传输核心，包含蓝牙、Wi‑Fi 与 USB PTP、相机列表、缩略图、分块下载、断点续传及 EXIF 解析。
+- `docs/`：协议、蓝牙、元数据与历史 UI 文档。
+- `docker/`、`Dockerfile`、`docker-build.sh`：容器化构建环境。
+
+版本 1.0.27 使用包名 `com.fujisuper.transfer`（arm64-v8a），签名证书与 1.0.0 兼容，可直接覆盖安装并保留已有配对及设置。

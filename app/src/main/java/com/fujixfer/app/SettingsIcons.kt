@@ -1,0 +1,76 @@
+package com.fujixfer.app
+
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.unit.dp
+
+/** One quiet, unfilled stroke family for every settings row. */
+@Composable
+internal fun SettingLineIcon(resource: Int, tint: Color) {
+    val image = remember(resource) {
+        when (resource) {
+            R.drawable.ic_appearance -> lineIcon(
+                "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18",
+                "M12 3v18 M12 7a5 5 0 0 1 0 10",
+            )
+            R.drawable.ic_globe -> lineIcon(
+                "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18",
+                "M3 12h18 M12 3c3 3 3 15 0 18 M12 3c-3 3-3 15 0 18",
+            )
+            R.drawable.ic_camera -> lineIcon(
+                "M3 8h3l1.5-2h6L15 8h4a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 1-2",
+                "M12 10a4 4 0 1 0 0 8a4 4 0 1 0 0-8 M17 11h1",
+            )
+            R.drawable.ic_plus -> lineIcon("M12 5v14 M5 12h14")
+            R.drawable.ic_sun -> lineIcon(
+                "M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8",
+                "M12 2v2 M12 20v2 M2 12h2 M20 12h2 M4.9 4.9l1.4 1.4 M17.7 17.7l1.4 1.4 M19.1 4.9l-1.4 1.4 M6.3 17.7l-1.4 1.4",
+            )
+            R.drawable.ic_folder -> lineIcon(
+                "M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+                "M3 10h18",
+            )
+            R.drawable.ic_battery -> lineIcon(
+                "M5 6h13a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2",
+                "M22 10v4 M7 10v4 M10.5 10v4",
+            )
+            R.drawable.ic_photos -> lineIcon(
+                "M5 6h14a2 2 0 0 1 2 2v11H3V8a2 2 0 0 1 2-2",
+                "M7 3h12a2 2 0 0 1 2 2v10 M3 16l5-5 4 4 3-3 6 6 M15.5 9.5v0.1",
+            )
+            R.drawable.ic_log -> lineIcon(
+                "M6 3h8l4 4v14H6z M14 3v5h4",
+                "M9 12h6 M9 16h6 M9 8h2",
+            )
+            R.drawable.sky_info -> lineIcon(
+                "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18",
+                "M12 11v6 M12 7.5v0.1",
+            )
+            else -> lineIcon("M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18")
+        }
+    }
+    Icon(image, null, Modifier.size(22.dp), tint = tint)
+}
+
+private fun lineIcon(vararg paths: String): ImageVector =
+    ImageVector.Builder(defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)
+        .apply {
+            paths.forEach { path ->
+                addPath(
+                    pathData = PathParser().parsePathString(path).toNodes(),
+                    stroke = SolidColor(Color.White),
+                    strokeLineWidth = 1.65f,
+                    strokeLineCap = StrokeCap.Round,
+                    strokeLineJoin = StrokeJoin.Round,
+                )
+            }
+        }.build()

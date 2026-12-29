@@ -1,9 +1,29 @@
+# build
+.gradle/
+.kotlin/
 build/
+*/build/
+app/build/
+core/build/
+local.properties
 dist/
+
+# signing keys and packaged APKs
 *.apk
 *.idsig
 *.jks
 *.keystore
 *.p12
-local.properties
+
+# IDE
 .idea/
+
+# XApp data and working archives
+apk/
+*.tgz
+.DS_Store
+docs/backup-*/
+docs/removed-by-compose/
+docs/film-raw/
+docs/*.bak-*
+extract_apk.sh

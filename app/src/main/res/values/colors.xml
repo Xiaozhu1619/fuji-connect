@@ -1,18 +1,45 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="paper">#F6F7F9</color>
-    <color name="paper_dim">#E9ECF1</color>
-    <color name="card">#FFFFFF</color>
-    <color name="ink">#15191F</color>
-    <color name="ink2">#555F6E</color>
-    <color name="ink3">#697482</color>
-    <color name="line">#DFE4E9</color>
-    <color name="tile">#E4E8EE</color>
-    <color name="accent_red">#D63A2C</color>
-    <color name="success">#109964</color>
-    <color name="primary_btn_bg">#1A1B1D</color>
-    <color name="primary_btn_fg">#FFFFFF</color>
-    <color name="ring_track">#DCE2E9</color>
-    <!-- The launcher and Recents can resolve this in their own night configuration. -->
-    <color name="icon_bg">#1A1B1D</color>
+    <color name="md_background">#F7F6F3</color>
+    <color name="md_surface_lowest">#FFFFFF</color>
+    <color name="md_surface_low">#EFEFF1</color>
+    <color name="md_surface_container">#FFFFFF</color>
+    <color name="md_surface_high">#EDEFF3</color>
+    <color name="md_surface_highest">#E2E5EB</color>
+    <color name="md_on_surface">#202530</color>
+    <color name="md_on_surface_variant">#545D6D</color>
+    <color name="md_outline">#77808F</color>
+    <color name="md_outline_variant">#D8DCE4</color>
+    <color name="md_primary">#2559BB</color>
+    <color name="md_on_primary">#FFFFFF</color>
+    <color name="md_primary_container">#DEE9FF</color>
+    <color name="md_on_primary_container">#163D85</color>
+    <color name="md_secondary_container">#E8EAF0</color>
+    <color name="md_on_secondary_container">#2E3646</color>
+    <color name="md_tertiary_container">#F7E7CA</color>
+    <color name="md_on_tertiary_container">#563B0B</color>
+    <color name="md_error">#AE2836</color>
+    <color name="md_error_container">#FFE3E4</color>
+    <color name="md_on_error_container">#7B1623</color>
+    <!-- names used before the redesign -->
+    <color name="background">@color/md_background</color>
+    <color name="card">@color/md_surface_container</color>
+    <color name="on_surface">@color/md_on_surface</color>
+    <color name="on_surface_variant">@color/md_on_surface_variant</color>
+    <color name="outline">@color/md_outline_variant</color>
+    <color name="primary">@color/md_primary</color>
+    <color name="on_primary">@color/md_on_primary</color>
+    <color name="primary_container">@color/md_secondary_container</color>
+    <color name="disabled">@color/md_surface_highest</color>
+    <color name="on_disabled">@color/md_on_surface_variant</color>
+    <color name="error">@color/md_error</color>
+    <color name="error_container">@color/md_error_container</color>
+    <color name="chip">@color/md_surface_highest</color>
+    <color name="primary_pressed">@color/md_primary</color>
+    <color name="scrim">#99000000</color>
+    <!-- bar colours of the "Registro tecnico" lines, one per kind (errors use md_error) -->
+    <color name="log_camera">#109964</color>
+    <color name="log_wifi">#AB6A26</color>
+    <color name="log_app">#697482</color>
 </resources>
+
