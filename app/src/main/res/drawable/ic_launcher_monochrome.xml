@@ -1,28 +1,33 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#00000000" android:strokeColor="#FFFFFF"
-        android:strokeWidth="3.5" android:strokeLineCap="round" android:strokeLineJoin="round"
-        android:pathData="M35,39 H73 C77,39 79.5,41.5 79.5,45.5 V65.5 C79.5,69.5 77,72 73,72 H35 C31,72 28.5,69.5 28.5,65.5 V45.5 C28.5,41.5 31,39 35,39 Z" />
-    <path android:fillColor="#00000000" android:strokeColor="#FFFFFF"
-        android:strokeWidth="3.4" android:strokeLineCap="round" android:strokeLineJoin="round"
-        android:pathData="M35,33 H39.5" />
-    <path android:fillColor="#00000000" android:strokeColor="#FFFFFF"
-        android:strokeWidth="3.4" android:strokeLineCap="round" android:strokeLineJoin="round"
-        android:pathData="M46.5,33 H54.5" />
-    <path android:fillColor="#00000000" android:strokeColor="#FFFFFF"
-        android:strokeWidth="3.6" android:strokeLineCap="round" android:strokeLineJoin="round"
-        android:pathData="M69.5,46.5 H72.5" />
-    <path android:fillColor="#00000000" android:strokeColor="#FFFFFF"
-        android:strokeWidth="2.8" android:strokeLineCap="round" android:strokeLineJoin="round"
-        android:pathData="M29,53 H38" />
-    <path android:fillColor="#00000000" android:strokeColor="#FFFFFF"
-        android:strokeWidth="2.8" android:strokeLineCap="round" android:strokeLineJoin="round"
-        android:pathData="M71,53 H79" />
-    <path android:fillColor="#00000000" android:strokeColor="#FFFFFF"
-        android:strokeWidth="3.1" android:strokeLineCap="round" android:strokeLineJoin="round"
-        android:pathData="M65.1,55.5 A10.6,10.6 0,1 1,43.9,55.5 A10.6,10.6 0,1 1,65.1,55.5 Z" />
-    <path android:fillColor="#00000000" android:strokeColor="#FFFFFF"
-        android:strokeWidth="2.4" android:strokeLineCap="round" android:strokeLineJoin="round"
-        android:pathData="M46.6,61.8 Q50.7,59.1 52.6,52.4 H56.4 Q58.3,59.1 62.4,61.8" />
+    <path android:fillColor="#00000000" android:strokeColor="#FFFFFF" android:strokeWidth="3.25"
+        android:pathData="M38,36 H70 A5,5 0,0 1,75 41 V58 A5,5 0,0 1,70 63 H38 A5,5 0,0 1,33 58 V41 A5,5 0,0 1,38 36 Z" />
+    <path android:fillColor="#00000000" android:strokeColor="#FFFFFF" android:strokeWidth="3.1"
+        android:pathData="M60.6,49.5 A6.6,6.6 0,1 1,47.4 49.5 A6.6,6.6 0,1 1,60.6 49.5 Z" />
+    <path android:fillColor="#00000000" android:strokeColor="#FFFFFF" android:strokeWidth="3.1"
+        android:strokeLineCap="round" android:pathData="M47.5,31.3 H60.5" />
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M69.8,43.4 A2.2,2.2 0,1 1,65.4 43.4 A2.2,2.2 0,1 1,69.8 43.4 Z" />
+    <!-- LAJIFILM. Letter outlines adapted from https://www.fujifilm.com/us/themes/custom/fujifilm_com_g2/common/img/fujifilm_corporate_logo.svg -->
+    <group android:translateX="31.07" android:translateY="68" android:scaleX="0.252" android:scaleY="0.252">
+        <path android:fillColor="#FFFFFF" android:fillType="evenOdd"
+            android:pathData="M11.2,1l0,23c0,1.5,0.7,2.3,2.2,2.3c0,0,7.6,0,7.6,0v2.6c0,0.3-0.2,0.5-0.5,0.5h-12.3c-3.8,0-4.4-2.1-4.4-4V2.6 c0-1.1,0.4-1.6,1.7-1.6H11.2" />
+        <path android:fillColor="#FFFFFF" android:fillType="evenOdd"
+            android:pathData="M23,29.4 L32,2.6 Q32.5,1 34.1,1 H40 L49.8,29.4 H42.4 L40,22.25 H29.3 L27.4,28.3 Q27,29.4 25.9,29.4 Z M30.4,19 H38.9 L34.6,6 Z" />
+        <path android:fillColor="#FFFFFF" android:fillType="evenOdd"
+            android:pathData="M58.4,27.2c3.2-0.4,4.2-2.3,4.2-5.1V2.5c0-1.2,0.6-1.5,1.4-1.5h5.8v18.5c0,4.5-1,6.8-3.6,8.8c-1.4,1-3.8,2.2-9.2,2.2 c-3,0-4.4-0.2-4.6-0.2c-0.3-0.1-0.4-0.2-0.4-0.4v-2.4C53.5,27.4,56.3,27.5,58.4,27.2" />
+        <path android:fillColor="#FFFFFF" android:fillType="evenOdd"
+            android:pathData="M83.8,16.4h-7.3v13h5.8c1,0,1.5-0.3,1.5-1.5C83.8,27.9,83.8,22.4,83.8,16.4" />
+        <path android:fillColor="#FFFFFF" android:fillType="evenOdd"
+            android:pathData="M83.4,10.9c0.3-0.2,0.4-0.4,0.4-0.8V1h-5.7c-1.3,0-1.6,0.6-1.6,1.5v13.8L83.4,10.9" />
+        <path android:fillColor="#FFFFFF" android:fillType="evenOdd"
+            android:pathData="M94.9,1c-3.6,0-3.6,1.8-3.6,3.9v7.3c0,0.2-0.1,0.2-0.1,0.3l-5,3.9h5.1v13h5.8c1.2,0,1.8-0.4,1.8-1.5V16.4h10.6 c0.2,0,0.4-0.1,0.4-0.4l0-2.9h-11c0,0,0-7.2,0-7.2c0-1.3,0.6-1.9,1.9-1.9c0,0,9.4,0,9.4,0c0.3,0,0.4-0.2,0.4-0.4V1H94.9" />
+        <path android:fillColor="#FFFFFF" android:fillType="evenOdd"
+            android:pathData="M122.1,1l0,26.9c0,1.2-0.5,1.5-1.5,1.5h-5.8V2.5c0-0.9,0.3-1.5,1.6-1.5H122.1" />
+        <path android:fillColor="#FFFFFF" android:fillType="evenOdd"
+            android:pathData="M136.2,1l0,23c0,1.5,0.7,2.3,2.2,2.3c0,0,7.6,0,7.6,0v2.6c0,0.3-0.2,0.5-0.5,0.5h-12.3c-3.8,0-4.4-2.1-4.4-4V2.6 c0-1.1,0.4-1.6,1.7-1.6H136.2" />
+        <path android:fillColor="#FFFFFF" android:fillType="evenOdd"
+            android:pathData="M169.9,1c-1.4,0-2.3,0.7-2.6,2l-4.6,19.6l-0.1,0L157.7,1h-6.5c-1.3,0-1.7,0.6-1.7,1.7v26.8h2.8c0.4,0,0.6-0.2,0.6-0.7V6.3 h0.4l5.9,23.1h3.9c1.5,0,2-0.6,2.4-2l5.3-21.1h0.4l0,23.1l5.2,0c1.3,0,1.8-0.5,1.8-1.7V1L169.9,1" />
+    </group>
 </vector>

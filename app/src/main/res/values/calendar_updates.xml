@@ -1,0 +1,21 @@
+<resources>
+    <string name="calendar_year">%1$s</string>
+    <string name="calendar_year_pick">Choose year</string>
+    <string name="calendar_previous">Previous month with photos</string>
+    <string name="calendar_next">Next month with photos</string>
+    <string name="calendar_pick">Choose year and month</string>
+    <string name="calendar_empty">No capture dates match the current filters.</string>
+    <string name="calendar_whole">Select entire month</string>
+    <string name="update_checking_file">Verifying update…</string>
+    <string name="update_progress">Downloading %1$s</string>
+    <string name="update_failed">Download failed. Check your connection and free space, then try again.</string>
+    <string name="update_invalid">Installation stopped. The APK is incomplete or its version, package name or signature does not match.</string>
+    <string name="update_missing">No compatible APK is available for this release.</string>
+    <string name="update_allow">Allow Fuji Connect to install apps, then return to continue.</string>
+    <string name="update_permission">Allow installation</string>
+    <string name="update_ready">Update verified. Confirm installation in the system installer.</string>
+    <string name="update_install">Install update</string>
+    <string name="update_unavailable">Could not start the installer. Check installation permissions and try again.</string>
+    <string name="update_cancel">Cancel download</string>
+    <string name="update_get">Download and install</string>
+</resources>

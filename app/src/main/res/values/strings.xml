@@ -18,8 +18,6 @@
     <string name="release_checking">Checking GitHub…</string>
     <string name="release_found">Version %1$s is available.</string>
     <string name="release_latest">No newer release. Latest on GitHub · %1$s</string>
-    <string name="release_download">Download update</string>
-    <string name="release_page">View releases</string>
     <string name="about">about %1$s</string>
     <string name="allow">Allow</string>
     <string name="allowed">Allowed</string>
@@ -96,7 +94,7 @@
     <string name="continue_">Continue</string>
     <string name="copy">Copy</string>
     <string name="copy_details">Copy the technical details</string>
-    <string name="date_days_with_photos">Days with photos on the camera</string>
+    <string name="date_days_with_photos">Days with photos</string>
     <string name="date_last_30">Last 30 days</string>
     <string name="date_last_7">Last 7 days</string>
     <string name="date_last_shot">Last day out shooting · %1$s</string>

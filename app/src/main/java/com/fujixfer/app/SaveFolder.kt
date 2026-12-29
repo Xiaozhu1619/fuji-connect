@@ -9,10 +9,10 @@ import java.util.Locale
 /**
  * Where downloaded files go in the phone's storage, chosen in "Impostazioni › Cartella di salvataggio".
  *
- * One path for everything (the default, Pictures/Fujifilm), or, with "Cartelle separate per tipo", one path for
+ * One path for everything or, with "Cartelle separate per tipo", one path for
  * photos, one for RAW and one for videos. A path is a top-level folder the media store takes for that kind of
  * file ([bases]) and a free subfolder. RAW files are stored as images (image/x-fuji-raf) so they can sit next to
- * the photos. A file a folder refuses anyway (a video in Pictures on Android 10) falls back to [defaultFor].
+ * the photos. The first supported base remains the compatibility fallback when MediaStore refuses a path.
  */
 object SaveFolder {
     private const val PREFS = "fuji"
@@ -29,10 +29,10 @@ object SaveFolder {
     const val MOVIES = "Movies"
     const val DOWNLOAD = "Download"
 
-    const val DEFAULT_NAME = "富士超级传输"
+    const val DEFAULT_NAME = "Fuji-Connect"
 
     /** Folders of the versions before the setting: their files stay where they are. */
-    private val LEGACY = listOf("Pictures/富士超级传输", "Download/富士超级传输",
+    private val LEGACY = listOf("Pictures/富士超级传输", "Download/富士超级传输", "Movies/富士超级传输",
         "Pictures/Fujifilm", "Movies/Fujifilm", "Download/Fujifilm")
 
     /** The paths that can be set: one for all files, or one per kind. */
@@ -46,7 +46,7 @@ object SaveFolder {
     /** Where a file is stored: media store collection, folder (RELATIVE_PATH), MIME type. */
     data class Target(val collection: Uri, val folder: String, val mime: String)
 
-    /** The top-level folders the media store takes for [kind], first = the default. */
+    /** Supported folders, with the original MediaStore fallback first. */
     fun bases(kind: Kind): List<String> = when (kind) {
         Kind.ALL -> listOf(PICTURES, DCIM, DOWNLOAD)
         Kind.PHOTO -> listOf(PICTURES, DCIM)
@@ -54,8 +54,9 @@ object SaveFolder {
         Kind.VIDEO -> if (Build.VERSION.SDK_INT >= 30) listOf(MOVIES, DCIM, PICTURES) else listOf(MOVIES, DCIM)
     }
 
-    /** The path a kind has until it is changed, and where a refused file falls back to. */
-    fun defaultFor(kind: Kind, name: String = DEFAULT_NAME): Path = Path(bases(kind).first(), name)
+    /** Android 10 needs DCIM for a shared photo and video album. */
+    private fun defaultFor(name: String = DEFAULT_NAME): Path =
+        Path(if (Build.VERSION.SDK_INT >= 30) PICTURES else DCIM, name)
 
     // ------------------------------------------------------------------ settings
 
@@ -76,7 +77,7 @@ object SaveFolder {
             val all = path(c, Kind.ALL)
             for (k in listOf(Kind.PHOTO, Kind.RAW, Kind.VIDEO)) {
                 if (p.contains(PREF_PREFIX + k.key)) continue
-                val start = if (all.base in bases(k)) all else defaultFor(k, all.name)
+                val start = if (all.base in bases(k)) all else defaultFor(all.name)
                 e.putString(PREF_PREFIX + k.key, start.toString())
             }
         }
@@ -87,9 +88,9 @@ object SaveFolder {
     /** The path set for [kind] (also when it is not in use now). */
     fun path(c: Context, kind: Kind): Path {
         migrate(c)
-        val s = prefs(c).getString(PREF_PREFIX + kind.key, null) ?: return defaultFor(kind)
+        val s = prefs(c).getString(PREF_PREFIX + kind.key, null) ?: return defaultFor()
         val base = s.substringBefore('/')
-        return if (base in bases(kind)) Path(base, clean(s.substringAfter('/', ""))) else defaultFor(kind, clean(s.substringAfter('/', "")))
+        return if (base in bases(kind)) Path(base, clean(s.substringAfter('/', ""))) else defaultFor(clean(s.substringAfter('/', "")))
     }
 
     fun setPath(c: Context, kind: Kind, path: Path) {
@@ -142,7 +143,8 @@ object SaveFolder {
             return listOf(Target(MediaStore.Downloads.getContentUri(VOLUME), "$DOWNLOAD/$name", "application/octet-stream"))
         }
         val chosen = pathNow(c, kind)
-        return listOf(target(fileName, kind, chosen), target(fileName, kind, defaultFor(kind, chosen.name))).distinct()
+        val fallback = Path(bases(kind).first(), chosen.name)
+        return listOf(target(fileName, kind, chosen), target(fileName, kind, fallback)).distinct()
     }
 
     private const val VOLUME = MediaStore.VOLUME_EXTERNAL_PRIMARY

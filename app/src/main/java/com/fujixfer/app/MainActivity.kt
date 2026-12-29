@@ -416,6 +416,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("homeWhileLinked", homeWhileLinked)
         outState.putBoolean("settingsVisible", settingsOpen)
+        outState.putBoolean("releaseVisible", checkRelease)
         super.onSaveInstanceState(outState)
     }
 
@@ -425,6 +426,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
         enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         homeWhileLinked = savedInstanceState?.getBoolean("homeWhileLinked") == true
         settingsOpen = savedInstanceState?.getBoolean("settingsVisible") == true
+        checkRelease = settingsOpen && savedInstanceState?.getBoolean("releaseVisible") == true
         LegacyPairing.migrate(this)
         DebugLog.init(this)
         // The offline gallery is shown without TransferService. Load only the display orientations
@@ -459,8 +461,8 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
     }
 
     private fun openDate() {
-        if (TransferState.objects.isEmpty()) return
-        dateSession = DateSession(++dateSessionId, dateRange, dayCounts())
+        val captures = shownList.asSequence().filter(::matchesKind).map { it.captureDate }
+        dateSession = DateSession(++dateSessionId, dateRange, PhotoDates(captures.asIterable()))
         dateOpen = true
     }
 
@@ -866,7 +868,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
                     SettingsScreen(settingsGroups(settingsTick, keepAwakeState), onBack = { settingsOpen = false; onChanged() })
                 }
             }
-            if (checkRelease) ReleaseDialog(installedVersion) { checkRelease = false }
+            if (checkRelease) ReleaseDialog(this@MainActivity, installedVersion) { checkRelease = false }
             if (languagePicker) AppLanguage.Picker(this@MainActivity) { languagePicker = false }
             if (appearancePicker) AppearancePicker(appearance, { appearancePicker = false }) { choice ->
                 appearancePicker = false

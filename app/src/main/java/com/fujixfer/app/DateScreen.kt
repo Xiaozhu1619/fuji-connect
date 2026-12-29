@@ -4,14 +4,14 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,9 +19,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,7 +32,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,26 +55,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 
-/**
- * "Filtra per data" as in the design (DatePicker): quick ranges, months with a dot on the days that have photos
- * on the camera, tap a first and a last day; "Mostra N foto". Days are "yyyyMMdd" strings.
- *
- * It is not a dialog but a layer of MainActivity (the ComposeView dateArea), shown over the gallery. The layer stays
- * composed while hidden, so each opening brings a new [DateSession]: its id resets the state of the screen.
- */
-class DateSession(val id: Int, val initial: Pair<String, String>?, val counts: Map<String, Int>)
-
-/** Photos per day: the listing's days (0x9053) while it runs, the files read otherwise. */
-fun dayCounts(): Map<String, Int> {
-    val st = TransferState
-    val counts = HashMap<String, Int>()
-    if (st.listing && st.dayGroups.isNotEmpty()) for (g in st.dayGroups) counts[g.day] = g.count
-    else for (o in st.objects) {
-        val k = o.captureDate.take(8)
-        counts[k] = (counts[k] ?: 0) + 1
-    }
-    return counts
-}
+internal class DateSession(val id: Int, val initial: Pair<String, String>?, val dates: PhotoDates)
 
 private fun dateKey(c: Calendar): String = SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(c.time)
 
@@ -81,7 +63,8 @@ private fun dateKey(year: Int, month: Int, day: Int): String = String.format(Loc
 
 private fun short(ctx: android.content.Context, k: String): String = try {
     val locale = ctx.resources.configuration.locales[0]
-    SimpleDateFormat(android.text.format.DateFormat.getBestDateTimePattern(locale, "MMMd"), locale).format(SimpleDateFormat("yyyyMMdd", Locale.ROOT).parse(k)!!).trimEnd('.')
+    val pattern = android.text.format.DateFormat.getBestDateTimePattern(locale, "yMMMd")
+    SimpleDateFormat(pattern, locale).format(SimpleDateFormat("yyyyMMdd", Locale.ROOT).parse(k)!!).trimEnd('.')
 } catch (e: Exception) {
     k
 }
@@ -93,7 +76,7 @@ private fun presetRanges(ctx: android.content.Context, counts: Map<String, Int>,
     val monthStart = dateKey((cal.clone() as Calendar).apply { set(Calendar.DAY_OF_MONTH, 1) })
     val monthName = SimpleDateFormat("LLLL", ctx.resources.configuration.locales[0]).format(cal.time).replaceFirstChar { it.uppercase() }
     // the photos on the card are often older than "today"
-    val lastShot = counts.filterValues { it > 0 }.keys.maxOrNull()
+    val lastShot = counts.keys.maxOrNull()
     val ranges = ArrayList<Pair<String, Pair<String, String>>>()
     if (lastShot != null && lastShot != today) ranges.add(ctx.getString(R.string.date_last_shot, short(ctx, lastShot)) to (lastShot to lastShot))
     ranges.addAll(
@@ -103,42 +86,86 @@ private fun presetRanges(ctx: android.content.Context, counts: Map<String, Int>,
             ctx.getString(R.string.date_last_30) to (daysAgo(29) to today),
         ),
     )
-    fun has(r: Pair<String, String>) = counts.any { (k, n) -> n > 0 && k in r.first..r.second }
-    return ranges.filter { counts.isEmpty() || has(it.second) } // all of them only while nothing is known
+    return ranges
 }
 
-/** (year, month 0-11) from the oldest photo to this month. */
-private fun monthList(counts: Map<String, Int>, today: String): List<Pair<Int, Int>> {
-    val oldest = counts.keys.filter { it.length == 8 && it.all(Char::isDigit) }.minOrNull() ?: today
-    var y = oldest.substring(0, 4).toInt()
-    var m = oldest.substring(4, 6).toInt() - 1
-    val ty = today.substring(0, 4).toInt()
-    val tm = today.substring(4, 6).toInt() - 1
-    val out = ArrayList<Pair<Int, Int>>()
-    while (y < ty || (y == ty && m <= tm)) {
-        out.add(y to m)
-        m++
-        if (m == 12) {
-            m = 0
-            y++
+@Composable
+private fun MonthPicker(months: List<String>, current: String, choose: (String) -> Unit, close: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
+    val years = remember(months) { months.map { it.take(4) }.distinct().reversed() }
+    var year by remember { mutableStateOf(current.take(4)) }
+    var expanded by remember { mutableStateOf(false) }
+    AlertDialog(onDismissRequest = close, title = {
+        Box {
+            Row(Modifier.clip(CircleShape).clickable { expanded = true }.padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.calendar_year, year), style = type(22, 28, medium = true))
+                Icon(painterResource(R.drawable.ic_chevron_down), stringResource(R.string.calendar_year_pick), Modifier.size(22.dp))
+            }
+            DropdownMenu(expanded, { expanded = false }, modifier = Modifier.heightIn(max = 280.dp)) {
+                years.forEach { y ->
+                    DropdownMenuItem(text = { Text(stringResource(R.string.calendar_year, y)) },
+                        trailingIcon = { if (year == y) Icon(painterResource(R.drawable.ic_check), null, tint = c.primary) },
+                        onClick = { year = y; expanded = false })
+                }
+            }
         }
+    }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            repeat(4) { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    repeat(3) { col ->
+                        val number = row * 3 + col + 1
+                        val key = year + number.toString().padStart(2, '0')
+                        val available = key in months
+                        val name = java.time.Month.of(number).getDisplayName(java.time.format.TextStyle.SHORT_STANDALONE, locale)
+                        Box(Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(14.dp))
+                            .background(if (key == current) c.primaryContainer else Color.Transparent)
+                            .clickable(enabled = available, role = Role.Button) { choose(key) },
+                            contentAlignment = Alignment.Center) {
+                            Text(name, color = when {
+                                !available -> c.onSurface.copy(alpha = .26f)
+                                key == current -> c.onPrimaryContainer
+                                else -> c.onSurface
+                            }, style = type(15, 20, medium = true))
+                        }
+                    }
+                }
+            }
+        }
+    }, confirmButton = { GlassTextButton(close) { Text(stringResource(R.string.cancel)) } })
+}
+
+@Composable
+private fun MonthArrow(next: Boolean, enabled: Boolean, click: () -> Unit) {
+    IconButton(onClick = click, enabled = enabled) {
+        Icon(painterResource(R.drawable.ic_chevron_right),
+            stringResource(if (next) R.string.calendar_next else R.string.calendar_previous),
+            Modifier.size(22.dp).rotate(if (next) 0f else 180f))
     }
-    if (out.isEmpty()) out.add(ty to tm)
-    return out
 }
 
 /** @param onApply the range picked (null = no date filter) and the label for the gallery chip. */
 @Composable
-fun DateScreen(session: DateSession, onApply: (range: Pair<String, String>?, label: String) -> Unit, onClose: () -> Unit) {
+internal fun DateScreen(session: DateSession, onApply: (range: Pair<String, String>?, label: String) -> Unit, onClose: () -> Unit) {
     val c = MaterialTheme.colorScheme
-    val counts = session.counts
-    val ini = session.initial
+    val dates = session.dates
+    val counts = dates.days
+    val ini = session.initial?.let { dates.range(it.first, it.second)?.let { (a, b) -> a to b } }
     var start by remember(session.id) { mutableStateOf(ini?.first) }
     var end by remember(session.id) { mutableStateOf(if (ini != null && ini.second != ini.first) ini.second else null) }
     val today = remember(session.id) { dateKey(Calendar.getInstance()) }
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    val presets = remember(session.id) { presetRanges(ctx, counts, today) }
-    val months = remember(session.id) { monthList(counts, today) }
+    val presets = remember(session.id) {
+        presetRanges(ctx, counts, today).mapNotNull { (label, range) ->
+            dates.range(range.first, range.second)?.let { (a, b) -> label to (a to b) }
+        }.distinctBy { it.second }
+    }
+    val months = dates.months
+    var month by remember(session.id) { mutableStateOf(ini?.first?.take(6) ?: months.lastOrNull().orEmpty()) }
+    var picker by remember(session.id) { mutableStateOf(false) }
+    if (picker) MonthPicker(months, month, { month = it; picker = false }, { picker = false })
 
     fun set(a: String?, b: String?) {
         start = a
@@ -146,6 +173,7 @@ fun DateScreen(session: DateSession, onApply: (range: Pair<String, String>?, lab
     }
 
     fun pick(k: String) {
+        if (k !in counts) return
         val s = start
         when {
             s == null || end != null -> set(k, null)
@@ -174,60 +202,70 @@ fun DateScreen(session: DateSession, onApply: (range: Pair<String, String>?, lab
             FujiButton(stringResource(R.string.reset), { set(null, null) }, kind = ButtonKind.Text, height = 40.dp)
         }
 
-        // stringResource(R.string.date_taken) + range in big type
-        Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 12.dp)) {
-            Text(stringResource(R.string.date_taken), color = c.onSurfaceVariant, style = type(14, 20, medium = true))
-            Text(
-                when {
-                    lo == null -> stringResource(R.string.date_pick_days)
-                    hi == lo -> short(ctx, lo)
-                    else -> short(ctx, lo) + " – " + short(ctx, hi!!)
-                },
-                color = c.onSurface, style = TextStyle(fontFamily = MaterialTheme.typography.bodyMedium.fontFamily, fontSize = 32.sp, lineHeight = 40.sp),
-            )
-        }
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
+            Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 12.dp)) {
+                Text(stringResource(R.string.date_taken), color = c.onSurfaceVariant, style = type(14, 20, medium = true))
+                Text(
+                    when {
+                        lo == null -> stringResource(R.string.date_pick_days)
+                        hi == lo -> short(ctx, lo)
+                        else -> short(ctx, lo) + " – " + short(ctx, hi!!)
+                    },
+                    color = c.onSurface, style = type(21, 29, medium = true),
+                )
+            }
 
-        // quick ranges
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            for ((label, range) in presets) {
-                val on = lo == range.first && hi == range.second
-                // the same chip as the gallery's filters: 10 dp corners, a tonal pill when on
-                FilterChip(label, on, if (on) R.drawable.ic_check else null, null, onClick = {
-                    set(range.first, if (range.second == range.first) null else range.second)
-                })
-            }
-        }
+            if (months.isEmpty()) {
+                Text(stringResource(R.string.calendar_empty), Modifier.padding(24.dp), color = c.onSurfaceVariant)
+            } else {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    for ((label, range) in presets) {
+                        val on = lo == range.first && hi == range.second
+                        FilterChip(label, on, if (on) R.drawable.ic_check else null, null, onClick = {
+                            month = range.second.take(6)
+                            set(range.first, if (range.second == range.first) null else range.second)
+                        })
+                    }
+                }
 
-        // week days, Monday first, with the divider under them
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 6.dp)) {
-            val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
-            val weekdays = remember(locale) {
-                java.time.DayOfWeek.values().map { it.getDisplayName(java.time.format.TextStyle.NARROW_STANDALONE, locale) }
-            }
-            for (w in weekdays) {
-                Text(w, Modifier.weight(1f), color = c.onSurfaceVariant, textAlign = TextAlign.Center, style = type(12, 16, medium = true))
-            }
-        }
-        Box(Modifier.fillMaxWidth().height(1.dp).background(c.outlineVariant))
-
-        // months, from the oldest photo to this month; the sheet with the button floats over the bottom
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            val listState = rememberLazyListState()
-            // this month in view, like the design: once the list has a size (the layer may still be hidden when it is composed)
-            val viewportHeight = listState.layoutInfo.viewportSize.height
-            LaunchedEffect(session.id, viewportHeight > 0) {
-                if (viewportHeight > 0) listState.scrollToItem(months.lastIndex)
-            }
-            LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 180.dp)) {
-                items(months.size) { i ->
-                    MonthBlock(months[i].first, months[i].second, counts, today, lo, hi) { k -> pick(k) }
+                val index = months.indexOf(month)
+                val year = month.take(4).toInt()
+                val m = month.takeLast(2).toInt() - 1
+                val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
+                val title = remember(month, locale) {
+                    val calendar = Calendar.getInstance().apply { clear(); set(year, m, 1) }
+                    SimpleDateFormat(android.text.format.DateFormat.getBestDateTimePattern(locale, "yMMMM"), locale).format(calendar.time)
+                }
+                Column(Modifier.padding(horizontal = 12.dp).clip(RoundedCornerShape(22.dp)).background(c.surfaceContainer).padding(6.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.weight(1f).heightIn(min = 48.dp).clip(CircleShape)
+                            .clickable(role = Role.Button) { picker = true }.padding(start = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text(title, color = c.onSurface, style = type(18, 24, medium = true))
+                            Icon(painterResource(R.drawable.ic_chevron_down), stringResource(R.string.calendar_pick), Modifier.size(20.dp), tint = c.primary)
+                        }
+                        MonthArrow(false, index > 0) { month = months[index - 1] }
+                        MonthArrow(true, index < months.lastIndex) { month = months[index + 1] }
+                    }
+                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                        val weekdays = remember(locale) {
+                            java.time.DayOfWeek.values().map { it.getDisplayName(java.time.format.TextStyle.NARROW_STANDALONE, locale) }
+                        }
+                        for (w in weekdays) {
+                            Text(w, Modifier.weight(1f), color = c.onSurfaceVariant, textAlign = TextAlign.Center, style = type(12, 16, medium = true))
+                        }
+                    }
+                    MonthBlock(year, m, counts, today, lo, hi, ::pick)
+                    GlassTextButton(onClick = {
+                        dates.range(month + "01", month + "31")?.let { (a, b) -> set(a, b.takeIf { it != a }) }
+                    }) { Text(stringResource(R.string.calendar_whole)) }
                 }
             }
-
-            // bottom sheet: legend + summary, then the button
+        }
+        Box(Modifier.fillMaxWidth()) {
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                     .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(c.surfaceContainer)
@@ -267,15 +305,10 @@ private fun MonthBlock(
     year: Int, month: Int, counts: Map<String, Int>, today: String, lo: String?, hi: String?, onPick: (String) -> Unit,
 ) {
     val c = MaterialTheme.colorScheme
-    val cal = remember(year, month) { Calendar.getInstance().apply { clear(); set(year, month, 1) } }
-    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
-    val title = remember(year, month, locale) {
-        SimpleDateFormat(android.text.format.DateFormat.getBestDateTimePattern(locale, "yMMMM"), locale).format(cal.time).replaceFirstChar { it.uppercase() }
-    }
-    val first = (cal.get(Calendar.DAY_OF_WEEK) + 5) % 7 // Monday = 0
-    val days = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
-    Column(Modifier.fillMaxWidth().padding(top = 16.dp)) {
-        Text(title, Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp), color = c.onSurfaceVariant, style = type(14, 20, medium = true))
+    val ym = remember(year, month) { java.time.YearMonth.of(year, month + 1) }
+    val first = ym.atDay(1).dayOfWeek.value - 1
+    val days = ym.lengthOfMonth()
+    Column(Modifier.fillMaxWidth()) {
         val rows = (first + days + 6) / 7
         for (r in 0 until rows) {
             Row(Modifier.fillMaxWidth()) {
@@ -285,7 +318,7 @@ private fun MonthBlock(
                         Spacer(Modifier.weight(1f).height(46.dp))
                     } else {
                         val key = dateKey(year, month, n)
-                        DayCell(key, n, counts[key] ?: 0, key == today, key > today, lo, hi, Modifier.weight(1f)) { onPick(key) }
+                        DayCell(key, n, counts[key] ?: 0, key == today, lo, hi, Modifier.weight(1f)) { onPick(key) }
                     }
                 }
             }
@@ -299,17 +332,17 @@ private fun MonthBlock(
  */
 @Composable
 private fun DayCell(
-    key: String, n: Int, photos: Int, isToday: Boolean, future: Boolean, lo: String?, hi: String?, modifier: Modifier, onClick: () -> Unit,
+    key: String, n: Int, photos: Int, isToday: Boolean, lo: String?, hi: String?, modifier: Modifier, onClick: () -> Unit,
 ) {
     val c = MaterialTheme.colorScheme
-    val inRange = lo != null && hi != null && key >= lo && key <= hi
+    val inRange = photos > 0 && lo != null && hi != null && key >= lo && key <= hi
     val edge = key == lo || key == hi
     val ranged = lo != null && hi != null && hi > lo
     val desc = "$n, " + (if (photos > 0) pluralStringResource(R.plurals.n_photos, photos, photos) else stringResource(R.string.no_photos)) +
         (if (isToday) ", " + stringResource(R.string.today_lower) else "")
     Box(
         modifier.height(46.dp).semantics { contentDescription = desc }
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, enabled = !future, role = Role.Button, onClick = onClick),
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, enabled = photos > 0, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.fillMaxSize()) {
@@ -320,7 +353,7 @@ private fun DayCell(
                 if (key != lo) drawRect(c.secondaryContainer, Offset(0f, cy - r), Size(cx, 2 * r))
                 if (key != hi) drawRect(c.secondaryContainer, Offset(cx, cy - r), Size(size.width - cx, 2 * r))
             }
-            if (!edge && isToday) {
+            if (!edge && isToday && photos > 0) {
                 drawCircle(c.primary, r - 0.5.dp.toPx(), Offset(cx, cy), style = Stroke(1.dp.toPx()))
             }
             if (photos > 0) drawCircle(if (edge) c.onPrimary else c.primary, 2.dp.toPx(), Offset(cx, cy + 9.dp.toPx()))
@@ -332,7 +365,7 @@ private fun DayCell(
         Text(
             n.toString(),
             color = when {
-                future -> c.outlineVariant
+                photos == 0 -> c.onSurface.copy(alpha = .28f)
                 edge -> c.onPrimary
                 inRange -> c.onSecondaryContainer
                 else -> c.onSurface

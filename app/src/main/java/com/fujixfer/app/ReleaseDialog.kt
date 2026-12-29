@@ -1,93 +1,157 @@
 package com.fujixfer.app
 
+import android.app.Application
 import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
+import android.text.format.Formatter
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.withResumed
 import kotlinx.coroutines.*
-import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
+import java.io.File
 
-private const val repo = "Xiaozhu1619/fuji-connect"
-private const val releases = "https://github.com/$repo/releases"
-private data class Release(val tag: String, val newer: Boolean, val apk: String?)
+// The operation belongs to the activity. Rotation or a settings round trip must not start a second download.
+internal class UpdateModel(app: Application) : AndroidViewModel(app) {
+    var release by mutableStateOf<Release?>(null)
+    var error by mutableIntStateOf(0)
+    var bytes by mutableStateOf(0L to 0L)
+    var downloading by mutableStateOf(false)
+    var ready by mutableStateOf<File?>(null)
+    var launchInstaller by mutableStateOf(false)
+    private var job: Job? = null
 
-private fun request(url: String) = (URL(url).openConnection() as HttpURLConnection).apply {
-    connectTimeout = 6000
-    readTimeout = 8000
-    instanceFollowRedirects = false
-    useCaches = false
-    setRequestProperty("User-Agent", "FujiConnect-UpdateChecker")
-}
+    fun reset() {
+        job?.cancel()
+        job = null
+        release = null
+        error = 0
+        downloading = false
+        ready = null
+        launchInstaller = false
+    }
 
-// Explicit checks only. The browser handles the release download, including GitHub's CDN redirect.
-private fun latestRelease(installed: String): Release {
-    val api = request("https://api.github.com/repos/$repo/releases/latest")
-    try {
-        if (api.responseCode == 200) {
-            val json = JSONObject(api.inputStream.bufferedReader().use { it.readText() })
-            val tag = json.getString("tag_name")
-            val assets = json.optJSONArray("assets")
-            val apk = if (assets == null) null else (0 until assets.length()).map {
-                assets.getJSONObject(it).optString("browser_download_url")
-            }.firstOrNull { it.startsWith("$releases/download/$tag/") && it.endsWith(".apk", ignoreCase = true) }
-            return Release(tag, DisplayNames.newer(tag, installed), apk)
+    fun checkVersion(installed: String) {
+        if (job != null) return
+        job = viewModelScope.launch {
+            try {
+                release = withContext(Dispatchers.IO) { latestRelease(installed) }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { error = R.string.release_failed }
         }
-    } finally { api.disconnect() }
-    // Public API rate limits do not affect the latest-release link.
-    val page = request("$releases/latest")
-    try {
-        page.requestMethod = "HEAD"
-        check(page.responseCode in 301..308)
-        val url = page.getHeaderField("Location").orEmpty()
-        check(url.startsWith("$releases/tag/"))
-        val tag = url.substringAfterLast("/")
-        return Release(tag, DisplayNames.newer(tag, installed), null)
-    } finally { page.disconnect() }
+    }
+
+    fun download(found: Release) {
+        if (downloading) return
+        error = 0
+        downloading = true
+        bytes = 0L to found.size
+        job = viewModelScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    fetchUpdate(getApplication(), found) { done, total ->
+                        if (isActive) bytes = done to total
+                    }
+                }
+                ready = result
+                launchInstaller = true
+            } catch (e: CancellationException) { throw e }
+            catch (_: InvalidUpdate) { error = R.string.update_invalid }
+            catch (_: Exception) { error = R.string.update_failed }
+            downloading = false
+        }
+    }
 }
 
 @Composable
-internal fun ReleaseDialog(installed: String, close: () -> Unit) {
-    val context = LocalContext.current
-    var release by remember { mutableStateOf<Release?>(null) }
-    var failed by remember { mutableStateOf(false) }
-    var noBrowser by remember { mutableStateOf(false) }
-    LaunchedEffect(installed) {
-        try { release = withContext(Dispatchers.IO) { latestRelease(installed) } }
-        catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { failed = true }
+internal fun ReleaseDialog(activity: ComponentActivity, installed: String, close: () -> Unit) {
+    val model = remember(activity) { ViewModelProvider(activity)[UpdateModel::class.java] }
+    LaunchedEffect(installed) { model.checkVersion(installed) }
+    val dismiss = { model.reset(); close() }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (model.ready != null && activity.packageManager.canRequestPackageInstalls()) {
+            model.error = 0
+            model.launchInstaller = true
+        }
     }
-    val found = release
-    AlertDialog(onDismissRequest = close, title = { Text(stringResource(R.string.release_check)) },
+    val file = model.ready
+    LaunchedEffect(model.launchInstaller, file) {
+        if (model.launchInstaller && file != null) {
+            activity.lifecycle.withResumed {
+                model.launchInstaller = false
+                try {
+                    if (!file.isFile) {
+                        model.ready = null
+                        model.error = R.string.update_failed
+                    } else if (!activity.packageManager.canRequestPackageInstalls()) {
+                        model.error = R.string.update_allow
+                        permission.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + activity.packageName)))
+                    } else {
+                        val uri = FileProvider.getUriForFile(activity, activity.packageName + ".updates", file)
+                        activity.startActivity(Intent(Intent.ACTION_VIEW)
+                            .setDataAndType(uri, "application/vnd.android.package-archive")
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                        model.error = 0
+                    }
+                } catch (_: Exception) { model.error = R.string.update_unavailable }
+            }
+        }
+    }
+    val found = model.release
+    val error = model.error
+    val busy = model.downloading
+    AlertDialog(onDismissRequest = dismiss, title = { Text(stringResource(R.string.release_check)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(R.string.release_current, installed))
+                if (found?.newer == true) Text(stringResource(R.string.release_found, found.tag))
                 when {
-                    failed -> Text(stringResource(R.string.release_failed))
+                    error != 0 -> Text(stringResource(error))
                     found == null -> Row(verticalAlignment = Alignment.CenterVertically) {
                         LightRing(Modifier.size(21.dp))
                         Text(stringResource(R.string.release_checking), Modifier.padding(start = 10.dp))
                     }
-                    found.newer -> Text(stringResource(R.string.release_found, found.tag))
-                    else -> Text(stringResource(R.string.release_latest, found.tag))
+                    !found.newer -> Text(stringResource(R.string.release_latest, found.tag))
+                    found.url == null -> Text(stringResource(R.string.update_missing))
+                    busy -> {
+                        val (done, total) = model.bytes
+                        val fraction = if (total > 0) done.toFloat() / total else null
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            LightRing(Modifier.size(36.dp), fraction)
+                            val size = Formatter.formatShortFileSize(activity, done)
+                            val detail = if (total > 0) "${100 * done / total}% · $size / ${Formatter.formatShortFileSize(activity, total)}" else size
+                            Text(if (done == total && total > 0) stringResource(R.string.update_checking_file)
+                                else stringResource(R.string.update_progress, detail), Modifier.padding(start = 12.dp))
+                        }
+                    }
+                    file != null -> Text(stringResource(R.string.update_ready))
+                    found.size > 0 -> Text(Formatter.formatShortFileSize(activity, found.size))
                 }
-                if (noBrowser) Text(releases)
             }
         },
         confirmButton = {
-            if (failed || found != null) GlassTextButton(onClick = {
-                try {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(found?.apk?.takeIf { found.newer } ?: releases)))
-                    close()
-                } catch (_: android.content.ActivityNotFoundException) { noBrowser = true }
-            }) { Text(stringResource(if (found?.newer == true && found.apk != null) R.string.release_download else R.string.release_page)) }
+            when {
+                busy -> Unit
+                file != null -> GlassTextButton({ model.launchInstaller = true }) {
+                    Text(stringResource(if (error == R.string.update_allow) R.string.update_permission else R.string.update_install))
+                }
+                error != 0 || (found?.newer == true && found.url == null) ->
+                    GlassTextButton({ model.reset(); model.checkVersion(installed) }) { Text(stringResource(R.string.retry)) }
+                found?.newer == true -> GlassTextButton({ model.download(found) }) { Text(stringResource(R.string.update_get)) }
+                else -> Unit
+            }
         },
-        dismissButton = { GlassTextButton(onClick = close) { Text(stringResource(R.string.close)) } })
+        dismissButton = { GlassTextButton(dismiss) { Text(stringResource(if (busy) R.string.update_cancel else R.string.close)) } })
 }
