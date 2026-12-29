@@ -44,6 +44,14 @@
 - [app](app/) 包含 Kotlin 和 Jetpack Compose 界面、系统存储及安装流程，支持中英文和跟随系统切换深浅色。
 - [core](core/) 包含独立于 Android 的 Java 相机协议、文件列表、缩略图、分块传输和断点续传逻辑。
 
+## 使用许可
+
+本项目有权授权的原创部分采用 [MIT + NO CLAUDE 1.0（MITNC-1.0）](LICENSE)。允许使用、修改、再分发和商用，但不向 Anthropic 及协议列明的关联方授权。因存在使用者限制，该协议不符合 [OSI 开源定义](https://opensource.org/osd)。
+
+- 再分发时须遵守 MITNC-1.0 的声明保留与下游约束条款。
+
+上述条款仅覆盖本项目有权授权的原创部分。上游 [Fuji Transfer](https://github.com/tiaxter/fuji-transfer) 的原有代码不在授权范围内，使用或分发这些代码须另有合法依据。字体和其他第三方材料适用各自的许可。
+
 ## 字体与许可
 
 | 用途 | 字体 | 作者与许可 |
