@@ -131,4 +131,5 @@ class BatchResult(
     val screenOff: Boolean,
     val partialName: String,
     val partialPercent: Int,
+    val frames: FrameRun? = null,
 )

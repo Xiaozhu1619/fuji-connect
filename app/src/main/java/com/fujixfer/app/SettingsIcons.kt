@@ -26,6 +26,8 @@ internal fun SettingLineIcon(resource: Int, tint: Color) {
                 "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18",
                 "M3 12h18 M12 3c3 3 3 15 0 18 M12 3c-3 3-3 15 0 18",
             )
+            R.drawable.ic_phone -> lineIcon("M7 2.5h10q1.5 0 1.5 1.5v16q0 1.5-1.5 1.5H7q-1.5 0-1.5-1.5V4Q5.5 2.5 7 2.5 M10 18.5h4")
+            R.drawable.ic_frame -> lineIcon("M5 3H19Q21 3 21 5V19Q21 21 19 21H5Q3 21 3 19V5Q3 3 5 3Z M3 16H21 M3 13L9 7L14 12L17 9L21 13 M15 18.5H18")
             R.drawable.ic_camera -> lineIcon(
                 "M3 8h3l1.5-2h6L15 8h4a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 1-2",
                 "M12 10a4 4 0 1 0 0 8a4 4 0 1 0 0-8 M17 11h1",

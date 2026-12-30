@@ -115,6 +115,7 @@ class ConnectActions(
     val onShareLog: () -> Unit,
     val onSavedGallery: () -> Unit = {},
     val onSettings: () -> Unit = {},
+    val onFrame: () -> Unit = {},
 )
 
 @Composable

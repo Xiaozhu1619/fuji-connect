@@ -26,6 +26,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import com.fujixfer.core.ObjectInfo
 
 data class DoneUi(
+    val frames: FrameRun? = null,
     val id: Long = 0,
     val saved: List<ObjectInfo> = emptyList(),
     val batchSize: Int = 0,
@@ -105,6 +109,8 @@ fun DownloadDoneScreen(ui: DoneUi, a: DoneActions) {
             }
         }
 
+        ui.frames?.let { FrameProgressCard(it, ui.keepAwake) }
+
         // list header
         Row(
             Modifier.fillMaxWidth().height(48.dp).padding(start = 20.dp, end = 8.dp, top = 4.dp),
@@ -130,6 +136,43 @@ fun DownloadDoneScreen(ui: DoneUi, a: DoneActions) {
             if (!ui.dropped) {
                 FujiButton(stringResource(R.string.back_to_gallery), a.onBack, Modifier.fillMaxWidth(), kind = ButtonKind.Filled)
             }
+        }
+    }
+}
+
+@Composable
+private fun FrameProgressCard(run: FrameRun, keepAwake: Boolean) {
+    val state by run.progress.collectAsState()
+    val c = MaterialTheme.colorScheme
+    val view = LocalView.current
+    if (!state.finished && keepAwake) {
+        DisposableEffect(view) {
+            val previous = view.keepScreenOn
+            view.keepScreenOn = true
+            onDispose { view.keepScreenOn = previous }
+        }
+    }
+    val skipped = run.total - state.processed
+    val detail = when {
+        !state.finished -> stringResource(R.string.frame_wait)
+        skipped > 0 -> stringResource(R.string.frame_stopped, skipped)
+        state.failed > 0 -> stringResource(R.string.frame_errors, state.failed)
+        else -> null
+    }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+        .glass(RoundedCornerShape(24.dp), Glass.Soft).padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(46.dp), contentAlignment = Alignment.Center) {
+            if (!state.finished) LightRing(Modifier.fillMaxSize(),
+                if (state.processed == 0) null else state.processed.toFloat() / run.total)
+            Icon(painterResource(R.drawable.ic_frame), null, Modifier.size(23.dp), tint = c.primary)
+        }
+        Column(Modifier.weight(1f).padding(start = 16.dp)) {
+            Text(if (state.finished) stringResource(R.string.frame_completed, state.saved, run.total)
+                else stringResource(R.string.frame_progress, state.processed, run.total),
+                color = c.onSurface, style = type(17, 24, medium = true))
+            if (detail != null) Text(detail, color = if (state.finished) c.error else c.onSurfaceVariant,
+                style = type(13, 19))
         }
     }
 }

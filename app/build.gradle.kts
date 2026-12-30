@@ -14,8 +14,8 @@ android {
         applicationId = "com.fujisuper.transfer"
         minSdk = 29
         targetSdk = 35
-        versionCode = 60
-        versionName = "1.0.30"
+        versionCode = 65
+        versionName = "1.1.0"
         // Only the phone's ABI: MapLibre and the FFmpeg of NextLib ship native code for 4 ABIs each.
         ndk { abiFilters += listOf("arm64-v8a") }
     }
@@ -68,6 +68,7 @@ kotlin {
 
 dependencies {
     implementation(project(":core"))
+    implementation("androidx.exifinterface:exifinterface:1.3.6")
     // Map of the photos: MapLibre with OpenFreeMap (OpenStreetMap data, no API key). The only external library.
     implementation("org.maplibre.gl:android-sdk:13.6.1")
     // Video player: Media3 ExoPlayer reads MOV + 24-bit LPCM; the phone's hardware decoder is tried first, and

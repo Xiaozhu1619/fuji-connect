@@ -152,7 +152,7 @@ private fun Lens(stage: ConnectingUi, morph: Float, linking: Boolean, finishing:
     val light = !isSystemInDarkTheme()
     val intro = remember(launch) { Animatable(if (linking) 1f else 0f) }
     LaunchedEffect(launch, reveal, linking) {
-        if (linking) intro.snapTo(1f)
+        if (linking) intro.animateTo(1f, tween(220, easing = LinearOutSlowInEasing))
         else if (reveal && intro.value < 1f) intro.animateTo(1f, tween(1500, easing = LinearOutSlowInEasing))
     }
     val progress = remember { Animatable(0f) }
@@ -231,7 +231,11 @@ internal fun OrbitHome(
 ) {
     val c = MaterialTheme.colorScheme
     var options by remember(linking, connected) { mutableStateOf(false) }
-    val morph by animateFloatAsState(if (linking) 1f else 0f, label = "orbit")
+    val morph by animateFloatAsState(
+        if (linking) 1f else 0f,
+        animationSpec = tween(if (linking) 860 else 380, easing = CubicBezierEasing(.36f, .04f, .22f, 1f)),
+        label = "orbit",
+    )
     NightSky(morph, moving = !options && (reveal || linking))
     BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding()) {
         val compact = maxHeight < 620.dp
@@ -243,6 +247,7 @@ internal fun OrbitHome(
                 Text(stringResource(if (linking) R.string.connection_title else R.string.sky_name),
                     Modifier.weight(1f), color = c.onSurface, style = type(22, 30, medium = true).copy(letterSpacing = 1.sp))
                 if (!linking) {
+                    SkyButton(R.drawable.ic_frame, stringResource(R.string.frame_title), onClick = a.onFrame)
                     SkyButton(R.drawable.ic_log, stringResource(R.string.cd_log), onClick = a.onLog)
                     SkyButton(R.drawable.ic_settings, stringResource(R.string.cd_settings), onClick = a.onSettings)
                 }

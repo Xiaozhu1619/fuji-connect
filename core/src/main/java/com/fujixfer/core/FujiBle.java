@@ -714,10 +714,10 @@ public final class FujiBle {
         return new byte[]{(byte) v, (byte) (v >>> 8)};
     }
 
-    /** UTF-8 plus a terminating NUL, as XApp writes strings; capped so it always fits one packet. */
+    /** Match the Wi-Fi name field: up to 26 ASCII bytes followed by a NUL. */
     static byte[] nameBytes(String s) {
         byte[] b = (s == null || s.isEmpty() ? "Android" : s).getBytes(StandardCharsets.UTF_8);
-        int n = Math.min(b.length, 24);
+        int n = Math.min(b.length, 26);
         while (n > 0 && n < b.length && (b[n] & 0xC0) == 0x80) n--; // do not cut a character in half
         byte[] out = new byte[n + 1];
         System.arraycopy(b, 0, out, 0, n);

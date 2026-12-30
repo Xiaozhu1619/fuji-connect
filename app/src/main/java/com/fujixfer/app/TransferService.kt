@@ -606,7 +606,7 @@ class TransferService : Service() {
         TransferState.publish()
         launchAndJoin(link, pairing.red)
         phase("rete della camera collegata")
-        return wifiConnector(bluetoothHandoff = true)
+        return wifiConnector(bluetoothHandoff = true, name = phone)
     }
 
     /** Registration from scratch: the camera must be showing "pairing" in its Bluetooth settings. */
@@ -770,7 +770,7 @@ class TransferService : Service() {
         }
     }
 
-    private fun phoneName() = Build.MODEL.take(20)
+    private fun phoneName() = cameraDeviceName(this)
 
     // ------------------------------------------------------------------ Wi-Fi
 
@@ -998,9 +998,8 @@ class TransferService : Service() {
      *
      * @param bluetoothHandoff true when the Wi-Fi was started over Bluetooth (XApp mode on recent bodies)
      */
-    private fun wifiConnector(bluetoothHandoff: Boolean): TransferEngine.Connector {
+    private fun wifiConnector(bluetoothHandoff: Boolean, name: String = phoneName()): TransferEngine.Connector {
         val guid = FujiTcpLink.FUJI_CLIENT_GUID.clone() // the camera requires exactly this GUID (see FujiTcpLink)
-        val name = phoneName()
         val options = FujiTcpLink.Options().apply {
             onWaitingForCamera = Runnable {
                 setStatus(getString(R.string.st_cam_waiting))
@@ -1086,6 +1085,8 @@ class TransferService : Service() {
         var ok = 0
         var failed = 0
         val saved = ArrayList<ObjectInfo>()
+        val localPhotos = ArrayList<DownloadedPhoto>()
+        val allowReplacement = AutoFrame.overwriteAllowed(prefs)
         var stoppedAfter = false
         // the camera ended the link (access point off over Bluetooth) while a file was on its way
         var droppedByCamera = false
@@ -1124,9 +1125,12 @@ class TransferService : Service() {
                         TransferState.batch = TransferState.batch.toMutableList().also { it[i] = info }
                     }
                     TransferState.progressTotal = info.size
-                    saveToMediaStore(eng, info)
+                    val localUri = saveToMediaStore(eng, info)
                     markDone(info)
                     saved.add(info)
+                    if (SaveFolder.kindOf(info.filename) == SaveFolder.Kind.PHOTO) {
+                        localPhotos.add(DownloadedPhoto(localUri, info.size))
+                    }
                     TransferState.batchBytesDone += info.size
                     ok++
                     val st = eng.lastStats()
@@ -1176,6 +1180,7 @@ class TransferService : Service() {
                 screenOff = droppedScreenOff,
                 partialName = partialName,
                 partialPercent = partialPercent,
+                frames = AutoFrame.submit(this, prefs, localPhotos, allowReplacement),
             )
             TransferState.stopAfterCurrent = false
             TransferState.busy = false
@@ -1595,7 +1600,7 @@ class TransferService : Service() {
      * folder first. An interrupted download keeps its item (pending, invisible to other apps; Android removes
      * those left over after about a week) and the next attempt resumes into it from where it stopped.
      */
-    private fun saveToMediaStore(eng: TransferEngine, info: ObjectInfo) {
+    private fun saveToMediaStore(eng: TransferEngine, info: ObjectInfo): android.net.Uri {
         val resolver = contentResolver
         val key = "${info.filename}|${info.captureDate}|${info.size}"
         var uri = pendingItem(key)?.takeIf { usable(it) }
@@ -1623,6 +1628,7 @@ class TransferService : Service() {
             throw IOException(getString(R.string.ex_save_failed, e.message.orEmpty()))
         }
         forgetPending(key)
+        return uri
     }
 
     /** Media store items started and not finished, "name|date|size" -> uri. */

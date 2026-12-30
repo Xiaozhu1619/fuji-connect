@@ -1,0 +1,34 @@
+package com.fujixfer.app
+
+import android.graphics.Canvas
+import android.graphics.Paint
+import androidx.core.graphics.PathParser
+
+// FUJIFILM wordmark from the corporate SVG (first nine paths, excluding the tagline).
+// https://global.fujifilm.com/themes/custom/fujifilm_com_g2/common/img/fujifilm_corporate_logo.svg
+internal object FujiWordmark {
+    private val letters = PathParser.createPathFromPathData(
+        "M136.2,1l0,23c0,1.5,0.7,2.3,2.2,2.3c0,0,7.6,0,7.6,0v2.6c0,0.3-0.2,0.5-0.5,0.5h-12.3c-3.8,0-4.4-2.1-4.4-4V2.6 c0-1.1,0.4-1.6,1.7-1.6H136.2Z" +
+        "M122.1,1l0,26.9c0,1.2-0.5,1.5-1.5,1.5h-5.8V2.5c0-0.9,0.3-1.5,1.6-1.5H122.1Z" +
+        "M1.7,4.9c0-2.2,0-3.9,3.6-3.9h15.6v2.7c0,0.2-0.1,0.4-0.4,0.4c0,0-9.4,0-9.4,0C9.9,4.1,9.3,4.7,9.3,6c0,0,0,7.2,0,7.2h11 l0,2.9c0,0.3-0.2,0.4-0.4,0.4H9.3v11.4c0,1.1-0.6,1.5-1.8,1.5H1.7V4.9Z" +
+        "M32.2,1v21.7c0,1.9,0.3,3.2,1.6,3.9c1.7,1,4.7,1,6.5,0c1.2-0.7,1.7-1.8,1.7-3.9V2.4C42,1.5,42.3,1,43.6,1h5.7l0,21 c0,4.9-3.1,6.9-5.8,7.6c-3.6,1-9.1,1-12.5,0c-4.1-1.2-6-3.6-6-7.6l0-19.6c0-0.9,0.3-1.5,1.4-1.5H32.2Z" +
+        "M169.9,1c-1.4,0-2.3,0.7-2.6,2l-4.6,19.6l-0.1,0L157.7,1h-6.5c-1.3,0-1.7,0.6-1.7,1.7v26.8h2.8c0.4,0,0.6-0.2,0.6-0.7V6.3 h0.4l5.9,23.1h3.9c1.5,0,2-0.6,2.4-2l5.3-21.1h0.4l0,23.1l5.2,0c1.3,0,1.8-0.5,1.8-1.7V1L169.9,1Z" +
+        "M83.8,16.4h-7.3v13h5.8c1,0,1.5-0.3,1.5-1.5C83.8,27.9,83.8,22.4,83.8,16.4Z" +
+        "M58.4,27.2c3.2-0.4,4.2-2.3,4.2-5.1V2.5c0-1.2,0.6-1.5,1.4-1.5h5.8v18.5c0,4.5-1,6.8-3.6,8.8c-1.4,1-3.8,2.2-9.2,2.2 c-3,0-4.4-0.2-4.6-0.2c-0.3-0.1-0.4-0.2-0.4-0.4v-2.4C53.5,27.4,56.3,27.5,58.4,27.2Z" +
+        "M94.9,1c-3.6,0-3.6,1.8-3.6,3.9v7.3c0,0.2-0.1,0.2-0.1,0.3l-5,3.9h5.1v13h5.8c1.2,0,1.8-0.4,1.8-1.5V16.4h10.6 c0.2,0,0.4-0.1,0.4-0.4l0-2.9h-11c0,0,0-7.2,0-7.2c0-1.3,0.6-1.9,1.9-1.9c0,0,9.4,0,9.4,0c0.3,0,0.4-0.2,0.4-0.4V1H94.9Z"
+    )
+    private val accent = PathParser.createPathFromPathData("M83.4,10.9c0.3-0.2,0.4-0.4,0.4-0.8V1h-5.7c-1.3,0-1.6,0.6-1.6,1.5v13.8L83.4,10.9Z")
+
+    fun draw(canvas: Canvas, x: Float, centerY: Float, width: Float, ink: Int) {
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        canvas.save()
+        canvas.translate(x, centerY)
+        canvas.scale(width / 180f, width / 180f)
+        canvas.translate(0f, -15.75f)
+        paint.color = ink
+        canvas.drawPath(letters, paint)
+        paint.color = 0xfffb0020.toInt()
+        canvas.drawPath(accent, paint)
+        canvas.restore()
+    }
+}

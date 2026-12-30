@@ -21,10 +21,10 @@ import androidx.compose.ui.text.font.FontFamily
 // Native font buffers are large (about 18 MB each on Android). Share the immutable family across
 // Activity recreations: loading it again on every rotation can exhaust the heap before GC catches up.
 private val appFontLock = Any()
-@Volatile private var cachedAppFonts: FontFamily? = null
+@Volatile private var cachedAppFonts: Typeface? = null
 
 // Android resolves each glyph in sequence. Keep Latin and digits in Manrope even on Chinese systems.
-private fun appFonts(resources: android.content.res.Resources): FontFamily {
+internal fun appTypeface(resources: android.content.res.Resources): Typeface {
     cachedAppFonts?.let { return it }
     return synchronized(appFontLock) {
         cachedAppFonts ?: run {
@@ -33,9 +33,9 @@ private fun appFonts(resources: android.content.res.Resources): FontFamily {
                     .setFontVariationSettings("'wght' $weight").setWeight(weight).build()
                 return NativeFamily.Builder(face(400)).addFont(face(500)).addFont(face(700)).build()
             }
-            FontFamily(Typeface.CustomFallbackBuilder(family(R.font.manrope))
+            Typeface.CustomFallbackBuilder(family(R.font.manrope))
                 .addCustomFallback(family(R.font.source_han_sans_cn))
-                .setSystemFallback("sans-serif").build()).also { cachedAppFonts = it }
+                .setSystemFallback("sans-serif").build().also { cachedAppFonts = it }
         }
     }
 }
@@ -100,7 +100,7 @@ private fun ThemedContent(content: @Composable () -> Unit) {
     )
     val resources = LocalResources.current
     val typography = remember(resources) {
-        val fonts = appFonts(resources)
+        val fonts = FontFamily(appTypeface(resources))
         with(Typography()) {
             copy(
                 displayLarge = displayLarge.copy(fontFamily = fonts),

@@ -508,7 +508,13 @@ public final class SelfTest {
         check("found again by serial even if the address changed", later != null && back.matches(later));
         FakeBleCamera cam2 = new FakeBleCamera(false);
         cam2.expectedKey = cam.expectedKey;
-        FujiBle.reconnect(cam2, back, "Pixel 8", QUIET);
+        String custom = "Fuji-Phone.1234567890ABCDE";
+        FujiBle.reconnect(cam2, back, custom, QUIET);
+        check("reconnect sends the entire 26-character name with terminator",
+                Arrays.equals(cam2.writesTo(FujiBle.CH_DEVICE_NAME).get(0).value, FakeBleCamera.z(custom)));
+        byte[] init = FujiTcpLink.buildInitRequest(FujiTcpLink.FUJI_CLIENT_GUID, custom, java.net.InetAddress.getLoopbackAddress());
+        check("Wi-Fi uses the same name and terminator", new String(init, 28, 54,
+                java.nio.charset.StandardCharsets.UTF_16LE).equals(custom + "\0"));
         check("reconnect writes the stored key", cam2.writesTo(FujiBle.CH_PAIRING_KEY).size() == 1);
         check("not-pairing advert refused for pairing", throwsIo(() -> FujiBle.pair(cam2, later, "x", QUIET)));
         check("legacy writes go to the legacy service", cam.writesToService(FujiBle.SVC_CONNECTED_DEVICE_INFORMATION_RED).isEmpty()

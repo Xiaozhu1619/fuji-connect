@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -62,7 +63,6 @@ import android.view.animation.OvershootInterpolator
 import android.widget.ListView
 import android.widget.ProgressBar
 import android.widget.TextView
-import com.fujixfer.core.FujiBle
 import com.fujixfer.core.ObjectInfo
 import com.fujixfer.core.FujiWifi
 import java.text.SimpleDateFormat
@@ -86,11 +86,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
     // screens: one root (AppRoot), the layers shown or hidden from onChanged and the user's actions
     private var homeWhileLinked by mutableStateOf(false)
     private var finishingLink by mutableStateOf(false)
-    private var checkRelease by mutableStateOf(false)
-    private val installedVersion by lazy { packageManager.getPackageInfo(packageName, 0).versionName.orEmpty() }
-    private var languagePicker by mutableStateOf(false)
     private var appearance by mutableStateOf(Appearance.System)
-    private var appearancePicker by mutableStateOf(false)
 
     private fun backToHome() {
         if (inCache) leaveCache()
@@ -107,8 +103,6 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
     private var showDownload by mutableStateOf(false)
     private var dateOpen by mutableStateOf(false)
     private var previewOpen by mutableStateOf(false)
-    /** The "Registro tecnico" screen, over everything but the dialogs. */
-    private var logOpen by mutableStateOf(false)
     /** "Download finito" (or the drop card), over the gallery after a batch ends. */
     private var doneOpen by mutableStateOf(false)
     private var doneUi by mutableStateOf(DoneUi())
@@ -172,14 +166,6 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
     /** A confirmation, over everything (null = none). */
     private var appDialog by mutableStateOf<AppDialog?>(null)
 
-    private sealed class AppDialog {
-        /** [onDismiss] runs on the negative button and when the dialog is cancelled. */
-        class Confirm(
-            val title: String, val message: String, val confirm: String, val dismiss: String,
-            val onConfirm: () -> Unit, val onDismiss: () -> Unit = {},
-        ) : AppDialog()
-
-    }
     /** The user went back to the gallery: downloads go on, a strip (and the notification) bring them back. */
     private var downloadsHidden = false
     /** Days picked in the date filter ("yyyyMMdd".."yyyyMMdd"), null = all. */
@@ -214,13 +200,6 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
      *  card is empty; 0 = [emptyText] (or nothing) says it. */
     private var emptyKind by mutableStateOf(0)
 
-    // "Impostazioni", the battery screen, the first-start permissions and the low-storage dialog
-    private var settingsOpen by mutableStateOf(false)
-    /** Bumped when something the settings show changed (pairing, battery, saved data). */
-    private var settingsTick by mutableStateOf(0)
-    /** "Cartella di salvataggio" is open over the settings. */
-    private var folderOpen by mutableStateOf(false)
-    private var savedDataBytes = 0L
     /** The battery screen is shown; its two buttons run this afterwards. */
     private var batteryThen by mutableStateOf<(() -> Unit)?>(null)
     private var permsOpen by mutableStateOf(false)
@@ -415,8 +394,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("homeWhileLinked", homeWhileLinked)
-        outState.putBoolean("settingsVisible", settingsOpen)
-        outState.putBoolean("releaseVisible", checkRelease)
+        if (doneOpen) outState.putLong("visibleBatch", doneUi.id)
         super.onSaveInstanceState(outState)
     }
 
@@ -425,8 +403,6 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
         val bars = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         homeWhileLinked = savedInstanceState?.getBoolean("homeWhileLinked") == true
-        settingsOpen = savedInstanceState?.getBoolean("settingsVisible") == true
-        checkRelease = settingsOpen && savedInstanceState?.getBoolean("releaseVisible") == true
         LegacyPairing.migrate(this)
         DebugLog.init(this)
         // The offline gallery is shown without TransferService. Load only the display orientations
@@ -441,8 +417,15 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
         Thumbs.init(this)
         Previews.init(this)
         bindViews()
-        if (settingsOpen) savedDataBytes = savedDataSize()
-        seenBatchId = TransferState.lastBatch?.id ?: 0L
+        val last = TransferState.lastBatch
+        seenBatchId = last?.id ?: 0L
+        if (last != null && last.frames != null) {
+            val visible = savedInstanceState?.getLong("visibleBatch") == last.id
+            if (visible || !last.frames.progress.value.finished) {
+                onBatchEnded(last, wasVisible = visible, restoring = true)
+            }
+        }
+        languageAtCreation = AppLanguage.label(this)
         appearance = Appearance.read(this)
         setContent { FujiTheme(appearance) { AppRoot() } }
         onBackPressedDispatcher.addCallback(this, backCallback)
@@ -517,19 +500,6 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
         }
         if (batteryThen != null) {
             batteryLater()
-            return
-        }
-        if (logOpen) {
-            logOpen = false // the log screen is over everything: back closes it first
-            return
-        }
-        if (folderOpen) {
-            folderOpen = false
-            settingsTick++
-            return
-        }
-        if (settingsOpen) {
-            settingsOpen = false
             return
         }
         if (doneOpen) {
@@ -609,7 +579,6 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
         }
         TransferState.add(this)
         permTick++ // a permission or the battery limit may have changed in Android's settings
-        settingsTick++
         onChanged()
         DebugLog.add("app in primo piano")
     }
@@ -746,11 +715,12 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
                         onLog = { showLog() },
                         onShareLog = { shareLog() },
                         onSavedGallery = { openSavedGallery() },
-                        onSettings = { openSettings() },
+                        onSettings = { settingsLauncher.launch(Intent(this@MainActivity, SettingsActivity::class.java)) },
+                        onFrame = { startActivity(Intent(this@MainActivity, PhotoFrameActivity::class.java)) },
                     ),
                     stage = connectingUi, linking = showConnecting || finishingLink,
                     finishing = finishingLink, connected = homeWhileLinked,
-                    launch = homeLaunch, reveal = !permsOpen && !settingsOpen,
+                    launch = homeLaunch, reveal = !permsOpen,
                     onReturn = { homeWhileLinked = false; onChanged() },
                     onDisconnect = { confirmDisconnect() },
                     onCancel = { sendAction(TransferService.ACTION_DISCONNECT) },
@@ -770,7 +740,15 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
                 androidx.compose.foundation.layout.Column(Modifier.fillMaxSize().paperSurface()) {
                     GalleryTop(galleryTopUi, galleryTopActions)
                     androidx.compose.foundation.layout.Box(Modifier.weight(1f).fillMaxWidth()) {
-                        val barVisible = galleryBottomUi.run { canDownload || strip }
+                        val frames = doneUi.frames
+                        val progress = frames?.progress?.collectAsState()?.value
+                        val framing = frames != null && progress?.finished == false && !galleryBottomUi.strip
+                        val bottom = if (framing && frames != null && progress != null) {
+                            galleryBottomUi.copy(strip = true, stripPercent = progress.processed * 100 / frames.total,
+                                stripTitle = getString(R.string.frame_progress, progress.processed, frames.total),
+                                stripSub = getString(R.string.frame_wait))
+                        } else galleryBottomUi
+                        val barVisible = bottom.canDownload || bottom.strip
                         GalleryGrid(rows, gridTick, selected.isNotEmpty(), gridActions, gridScrollToken, gridScrollRow, barVisible)
                         if (emptyKind != 0) {
                             androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().paperSurface()) {
@@ -797,7 +775,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
                             exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.slideOutVertically { it },
                         ) {
                             GalleryBottom(
-                                galleryBottomUi, onStrip = { showDownloads() },
+                                bottom, onStrip = { if (framing) doneOpen = true else showDownloads() },
                                 onDownload = ::downloadSelected,
                                 onClear = { clearSelection() },
                             )
@@ -863,36 +841,9 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
                     }
                 }
             }
-            Layer(settingsOpen) {
-                androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().paperSurface().blockTouches()) {
-                    SettingsScreen(settingsGroups(settingsTick, keepAwakeState), onBack = { settingsOpen = false; onChanged() })
-                }
-            }
-            if (checkRelease) ReleaseDialog(this@MainActivity, installedVersion) { checkRelease = false }
-            if (languagePicker) AppLanguage.Picker(this@MainActivity) { languagePicker = false }
-            if (appearancePicker) AppearancePicker(appearance, { appearancePicker = false }) { choice ->
-                appearancePicker = false
-                appearance = choice
-                choice.save(this@MainActivity)
-            }
-            Layer(folderOpen) {
-                androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().paperSurface().blockTouches()) {
-                    SaveFolderScreen(onBack = { folderOpen = false; settingsTick++ })
-                }
-            }
             Layer(batteryThen != null) {
                 androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().paperSurface().blockTouches()) {
                     BatteryScreen(onAllow = { batteryAllow() }, onLater = { batteryLater() })
-                }
-            }
-            Layer(logOpen) {
-                androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().paperSurface().blockTouches()) {
-                    LogScreen(
-                        onBack = { logOpen = false },
-                        onCopy = { copyLog(it) },
-                        onShare = { shareLog() },
-                        onClear = { confirmClearLog() },
-                    )
                 }
             }
             Layer(permsOpen) {
@@ -947,7 +898,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
                 onDisconnect = { disconnectInfo = null; sendAction(TransferService.ACTION_DISCONNECT) },
             )
         }
-        AppDialogs()
+        AppDialogs(appDialog) { appDialog = null }
         if (dimmed) DimScreen(downloadUi) { wake() }
         }
     }
@@ -1029,7 +980,6 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
         } catch (e: android.content.ActivityNotFoundException) {
             DebugLog.add("richiesta di esclusione dall'ottimizzazione batteria non disponibile su questo telefono")
         }
-        settingsTick++
         then()
     }
 
@@ -2171,13 +2121,6 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
 
     private fun formatCount(n: Int): String = java.text.NumberFormat.getIntegerInstance().format(n)
 
-    private fun formatSize(b: Long): String = when {
-        b >= 1L shl 30 -> "%.2f GB".format(resources.configuration.locales[0], b / 1073741824.0)
-        b >= 1L shl 20 -> "%.1f MB".format(resources.configuration.locales[0], b / 1048576.0)
-        b >= 1L shl 10 -> "%d KB".format(b shr 10)
-        else -> "$b B"
-    }
-
     private fun formatDuration(sec: Long): String = when {
         sec >= 3600 -> getString(R.string.sky_hours, sec / 3600, (sec % 3600) / 60)
         sec >= 60 -> getString(R.string.sky_minutes, sec / 60, sec % 60)
@@ -2218,9 +2161,6 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
         }
     }
 
-    private fun pairing(): FujiBle.Pairing? =
-        FujiBle.Pairing.parse(getSharedPreferences("fuji", MODE_PRIVATE).getString(TransferService.PREF_PAIRING, null))
-
     private fun startBle(action: String) {
         if (!hasBlePermissions()) {
             requestRuntimePermissions()
@@ -2243,34 +2183,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
     }
 
     private fun confirmForget() {
-        appDialog = AppDialog.Confirm(
-            title = getString(R.string.dlg_forget_title),
-            message = getString(R.string.dlg_forget_body),
-            confirm = getString(R.string.forget),
-            dismiss = getString(R.string.cancel),
-            onConfirm = {
-                getSharedPreferences("fuji", MODE_PRIVATE).edit().remove(TransferService.PREF_PAIRING).apply()
-                onChanged()
-            },
-        )
-    }
-
-    /** [text] = the lines the log screen shows with its current chip. */
-    private fun copyLog(text: String) {
-        if (text.isEmpty()) return
-        val cm = getSystemService(android.content.ClipboardManager::class.java)
-        cm.setPrimaryClip(android.content.ClipData.newPlainText("${getString(R.string.app_name)} log", text))
-        android.widget.Toast.makeText(this, getString(R.string.log_copied), android.widget.Toast.LENGTH_SHORT).show()
-    }
-
-    private fun confirmClearLog() {
-        appDialog = AppDialog.Confirm(
-            title = getString(R.string.dlg_clear_log_title),
-            message = getString(R.string.dlg_clear_log_body),
-            confirm = getString(R.string.clear),
-            dismiss = getString(R.string.cancel),
-            onConfirm = { DebugLog.clear() },
-        )
+        appDialog = forgetCameraDialog { onChanged() }
     }
 
     // ------------------------------------------------------------------ end of a batch ("Download finito")
@@ -2289,17 +2202,18 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
         onChanged()
     }
 
-    private fun onBatchEnded(b: BatchResult, wasVisible: Boolean) {
-        if (b.saved.isNotEmpty()) {
+    private fun onBatchEnded(b: BatchResult, wasVisible: Boolean, restoring: Boolean = false) {
+        if (!restoring && b.saved.isNotEmpty()) {
             // "Ultima sessione" on the connect screen
             val prefs = getSharedPreferences("fuji", MODE_PRIVATE)
             prefs.edit().putLong("lastSessionAt", System.currentTimeMillis())
                 .putInt("lastSessionSaved", prefs.getInt("lastSessionSaved", 0) + b.saved.size).apply()
         }
-        if (b.cancelled) return
+        if (b.cancelled && b.frames == null) return
         val sec = (b.millis / 1000).coerceAtLeast(1)
         val where = SaveFolder.describeFor(this, b.saved.map { it.filename })
         val base = DoneUi(
+            frames = b.frames,
             id = b.id, saved = b.saved, batchSize = b.saved.size + b.left.size, failed = b.failed,
             summary = getString(R.string.done_summary, formatSize(b.bytes), formatDuration(sec), where),
             keepAwake = keepAwakeState,
@@ -2310,7 +2224,12 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
                 partialPercent = b.partialPercent, left = b.left.size,
             )
             pendingResume = b.left
-            doneOpen = true
+            doneOpen = !restoring || wasVisible
+            return
+        }
+        if (b.frames != null) {
+            doneUi = base
+            doneOpen = wasVisible
             return
         }
         if (!wasVisible || b.saved.isEmpty()) {
@@ -2441,75 +2360,6 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
         return super.dispatchTouchEvent(ev)
     }
 
-    private fun showLog() {
-        logOpen = true
-    }
-
-    // ------------------------------------------------------------------ dialogs
-
-    @Composable
-    private fun AppDialogs() {
-        when (val d = appDialog) {
-            null -> {}
-            is AppDialog.Confirm -> androidx.compose.material3.AlertDialog(
-                onDismissRequest = {
-                    appDialog = null
-                    d.onDismiss()
-                },
-                title = { androidx.compose.material3.Text(d.title) },
-                text = { androidx.compose.material3.Text(d.message) },
-                confirmButton = {
-                    GlassTextButton(onClick = {
-                        appDialog = null
-                        d.onConfirm()
-                    }) { androidx.compose.material3.Text(d.confirm) }
-                },
-                dismissButton = {
-                    GlassTextButton(onClick = {
-                        appDialog = null
-                        d.onDismiss()
-                    }) { androidx.compose.material3.Text(d.dismiss) }
-                },
-            )
-        }
-    }
-
-    /**
-     * The full log (DebugLog's files: this run and the ones before) as one text file, shared with the app the
-     * user picks (mail, chat, Drive...). A header says what phone, app and connection it comes from.
-     */
-    private fun shareLog() {
-        val st = TransferState
-        val version = try {
-            packageManager.getPackageInfo(packageName, 0).versionName
-        } catch (e: Exception) {
-            "?"
-        }
-        val header = buildString {
-            appendLine("${getString(R.string.app_name)} $version — ${getString(R.string.cd_log)}")
-            appendLine("Creato: " + java.text.DateFormat.getDateTimeInstance().format(Date()))
-            appendLine("Telefono: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
-            appendLine("Camera: ${st.cameraName.ifEmpty { "—" }} · ${st.connectionLabel.ifEmpty { "—" }} · " +
-                (if (st.connected) "connessa, ${st.objects.size} file" else "non connessa"))
-            appendLine("Stato: ${st.status}")
-            append("Righe con «·»: dettaglio (comandi alla camera, rete, visualizzatore). «w+N» = secondi dall'ingresso nel Wi-Fi della camera.")
-        }
-        val f = DebugLog.export(this, header)
-        if (f == null) {
-            android.widget.Toast.makeText(this, getString(R.string.log_empty_short), android.widget.Toast.LENGTH_SHORT).show()
-            return
-        }
-        val uri = LogProvider.uriFor(this, f)
-        val send = Intent(Intent.ACTION_SEND)
-            .setType("text/plain")
-            .putExtra(Intent.EXTRA_STREAM, uri)
-            .putExtra(Intent.EXTRA_SUBJECT, "${getString(R.string.app_name)} — ${f.name}")
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        send.clipData = android.content.ClipData.newRawUri(f.name, uri) // the chooser's targets get the grant too
-        DebugLog.detail("registro condiviso: ${f.name}, ${f.length() / 1024} kB")
-        startActivity(Intent.createChooser(send, getString(R.string.share_log)))
-    }
-
     // Old marks were "name|size|date": keep matching them by name + date.
     private fun doneSet(): Set<String> =
         (getSharedPreferences("fuji", MODE_PRIVATE).getStringSet("done", emptySet()) ?: emptySet())
@@ -2582,104 +2432,22 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         permTick++
-        settingsTick++
     }
 
-    // ------------------------------------------------------------------ settings
-
-    private fun openSettings() {
-        savedDataBytes = savedDataSize()
-        settingsTick++
-        settingsOpen = true
-    }
-
-    /** The listings, thumbnails and previews the app keeps, in bytes. */
-    private fun savedDataSize(): Long {
-        fun size(f: java.io.File): Long = if (f.isDirectory) f.listFiles()?.sumOf { size(it) } ?: 0L else f.length()
-        val listings = filesDir.listFiles { f -> f.name.startsWith("listing-") }?.sumOf { it.length() } ?: 0L
-        return listings + size(java.io.File(cacheDir, "thumbs")) + size(java.io.File(cacheDir, "preview"))
-    }
-
-    private fun confirmClearSaved() {
-        appDialog = AppDialog.Confirm(
-            title = getString(R.string.dlg_clear_saved_title),
-            message = getString(R.string.dlg_clear_saved_body),
-            confirm = getString(R.string.clear),
-            dismiss = getString(R.string.cancel),
-            onConfirm = {
-                filesDir.listFiles { f -> f.name.startsWith("listing-") }?.forEach { it.delete() }
-                java.io.File(cacheDir, "thumbs").listFiles()?.forEach { it.delete() }
-                java.io.File(cacheDir, "preview").listFiles()?.forEach { it.delete() }
-                cacheKey = null
-                cache = null
-                DebugLog.add("elenco e miniature salvati cancellati")
-                savedDataBytes = savedDataSize()
-                settingsTick++
-                onChanged()
-            },
-        )
-    }
-
-    /** The rows of "Impostazioni"; [tick] and [awake] are read so the screen follows changes. */
-    private fun settingsGroups(@Suppress("UNUSED_PARAMETER") tick: Int, awake: Boolean): List<SettingGroup> {
-        val st = TransferState
-        val idle = !st.connected && !st.busy
-        val paired = pairing()
-        val pm = getSystemService(android.os.PowerManager::class.java)
-        val unlimited = pm.isIgnoringBatteryOptimizations(packageName)
-        return listOf(
-            SettingGroup(getString(R.string.sky_display), listOf(
-                SettingRow(R.drawable.ic_appearance, getString(R.string.appearance), getString(appearance.label),
-                    onClick = { appearancePicker = true }),
-                SettingRow(R.drawable.ic_globe, getString(R.string.sky_language), AppLanguage.label(this),
-                    onClick = { languagePicker = true }),
-            )),
-            SettingGroup(getString(R.string.camera_label), listOf(
-                SettingRow(
-                    R.drawable.ic_camera, if (paired != null) paired.name.ifEmpty { getString(R.string.set_paired_camera) } else getString(R.string.set_no_camera),
-                    getString(if (paired != null) R.string.set_paired_sub else R.string.set_no_camera_sub),
-                    button = if (paired != null) getString(R.string.forget) else "", onButton = { confirmForget() }, enabled = idle || paired == null,
-                ),
-                SettingRow(R.drawable.ic_plus, getString(R.string.pair_new_camera), onClick = {
-                    settingsOpen = false
-                    startBle(TransferService.ACTION_PAIR_BLE)
-                }, enabled = idle),
-            )),
-            SettingGroup(getString(R.string.download_title), listOf(
-                SettingRow(R.drawable.ic_sun, getString(R.string.keep_awake), getString(R.string.keep_awake_sub), switch = awake, onSwitch = { setKeepAwake(it) }),
-                SettingRow(R.drawable.ic_folder, getString(R.string.set_folder), if (SaveFolder.isSplit(this)) getString(R.string.folder_split_sub) else SaveFolder.describe(this),
-                    onClick = { folderOpen = true }),
-            )),
-            SettingGroup(getString(R.string.set_battery), listOf(
-                SettingRow(
-                    R.drawable.ic_battery, getString(R.string.set_background),
-                    getString(if (unlimited) R.string.set_unlimited else R.string.set_limited),
-                    onClick = {
-                        if (unlimited) {
-                            try {
-                                startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-                            } catch (e: android.content.ActivityNotFoundException) {
-                                DebugLog.add("impostazioni batteria non disponibili")
-                            }
-                        } else {
-                            batteryThen = {}
-                        }
-                    },
-                ),
-            )),
-            SettingGroup(getString(R.string.set_saved), listOf(
-                SettingRow(
-                    R.drawable.ic_photos, getString(R.string.set_saved_list),
-                    getString(R.string.set_saved_list_sub, formatSize(savedDataBytes)),
-                    button = getString(R.string.clear), onButton = { confirmClearSaved() }, enabled = idle,
-                ),
-                SettingRow(R.drawable.ic_log, getString(R.string.cd_log), onClick = { showLog() }),
-            )),
-            SettingGroup(getString(R.string.release_about), listOf(
-                SettingRow(R.drawable.sky_info, getString(R.string.release_check),
-                    getString(R.string.release_current, installedVersion), onClick = { checkRelease = true }),
-            )),
-        )
+    private lateinit var languageAtCreation: String
+    private val settingsLauncher = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        appearance = Appearance.read(this)
+        keepAwakeRead = false
+        doneUi = doneUi.copy(keepAwake = keepAwakePref())
+        cacheKey = null
+        cache = null
+        if (result.resultCode == RESULT_OK && !TransferState.connected && !TransferState.busy) {
+            startBle(TransferService.ACTION_PAIR_BLE)
+        }
+        if (Build.VERSION.SDK_INT < 33 && languageAtCreation != AppLanguage.label(this)) recreate()
+        else onChanged()
     }
 
     // ------------------------------------------------------------------ saved gallery ("Dalla cache")
