@@ -51,11 +51,13 @@ class CancelInfo(
 fun CancelSheet(info: CancelInfo, onKeep: () -> Unit, onCancel: () -> Unit, onFinishCurrent: () -> Unit) {
     val c = MaterialTheme.colorScheme
     ModalBottomSheet(
-        onDismissRequest = onKeep, containerColor = c.surfaceContainerLow,
-        scrimColor = Color.Black.copy(alpha = 0.32f), dragHandle = { SheetHandle() },
+        onDismissRequest = onKeep, containerColor = c.surfaceContainer, contentColor = c.onSurface,
+        scrimColor = Color.Black.copy(alpha = 0.32f),
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        dragHandle = null,
     ) {
-        Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text(stringResource(R.string.cancel_dl_title), Modifier.padding(horizontal = 4.dp), color = c.onSurface, style = type(22, 28, medium = true))
+        Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text(stringResource(R.string.cancel_dl_title), color = c.onSurface, style = type(20, 28, medium = true))
             val rows = ArrayList<Triple<String, String, OutcomeKind>>()
             if (info.doneFiles > 0) rows.add(Triple(
                 pluralStringResource(R.plurals.cancel_kept, info.doneFiles, info.doneFiles),
@@ -69,24 +71,32 @@ fun CancelSheet(info: CancelInfo, onKeep: () -> Unit, onCancel: () -> Unit, onFi
                 pluralStringResource(R.plurals.cancel_skipped, info.queued, info.queued),
                 stringResource(R.string.cancel_skipped_sub), OutcomeKind.Skipped,
             ))
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                rows.forEachIndexed { i, (title, sub, kind) -> OutcomeRow(title, sub, kind, i == 0, i == rows.lastIndex) }
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).border(1.dp, c.outlineVariant, RoundedCornerShape(8.dp)),
+            ) {
+                rows.forEachIndexed { i, (title, sub, kind) ->
+                    if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(c.outlineVariant))
+                    OutcomeRow(title, sub, kind)
+                }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 GroupButton(
                     stringResource(R.string.continue_), container = c.primary, content = c.onPrimary,
-                    onClick = onKeep, modifier = Modifier.weight(1f), height = 56.dp, textSize = 14,
+                    onClick = onKeep, modifier = Modifier.weight(1f), height = 50.dp, textSize = 14,
                 )
                 GroupButton(
-                    stringResource(R.string.cancel_dl), container = c.errorContainer, content = c.onErrorContainer,
-                    onClick = onCancel, modifier = Modifier.weight(1f), height = 56.dp, textSize = 14,
+                    stringResource(R.string.cancel_dl), container = Color.Transparent, content = c.error,
+                    onClick = onCancel, modifier = Modifier.weight(1f).border(1.dp, c.error.copy(alpha = .45f), RoundedCornerShape(8.dp)),
+                    height = 50.dp, textSize = 14,
                 )
             }
             if (info.current.isNotEmpty() && info.queued > 0) {
-                FujiButton(
-                    stringResource(R.string.finish_then_stop, info.current), onFinishCurrent, Modifier.align(Alignment.CenterHorizontally),
-                    kind = ButtonKind.Text, height = 44.dp,
-                )
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    FujiButton(
+                        stringResource(R.string.finish_then_stop, info.current), onFinishCurrent,
+                        kind = ButtonKind.Text, height = 40.dp,
+                    )
+                }
             }
         }
     }
@@ -95,33 +105,19 @@ fun CancelSheet(info: CancelInfo, onKeep: () -> Unit, onCancel: () -> Unit, onFi
 private enum class OutcomeKind { Kept, Stopped, Skipped }
 
 @Composable
-private fun OutcomeRow(title: String, sub: String, kind: OutcomeKind, first: Boolean, last: Boolean) {
+private fun OutcomeRow(title: String, sub: String, kind: OutcomeKind) {
     val c = MaterialTheme.colorScheme
-    val big = 20.dp
-    val small = 6.dp
-    val shape = RoundedCornerShape(
-        topStart = if (first) big else small, topEnd = if (first) big else small,
-        bottomStart = if (last) big else small, bottomEnd = if (last) big else small,
-    )
-    Row(
-        Modifier.fillMaxWidth().clip(shape).background(c.surfaceContainer).padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        val (bg, fg, icon) = when (kind) {
-            OutcomeKind.Kept -> Triple(c.primary, c.onPrimary, R.drawable.ic_check)
-            OutcomeKind.Stopped -> Triple(c.tertiaryContainer, c.onTertiaryContainer, R.drawable.ic_retry)
-            OutcomeKind.Skipped -> Triple(Color.Transparent, c.onSurfaceVariant, R.drawable.ic_minus)
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(26.dp), contentAlignment = Alignment.Center) {
+            when (kind) {
+                OutcomeKind.Kept -> Icon(painterResource(R.drawable.ic_check), null, Modifier.size(18.dp), tint = c.onSurface)
+                OutcomeKind.Stopped -> Icon(painterResource(R.drawable.ic_retry), null, Modifier.size(17.dp), tint = c.onSurfaceVariant)
+                OutcomeKind.Skipped -> Icon(painterResource(R.drawable.ic_minus), null, Modifier.size(16.dp), tint = c.onSurfaceVariant)
+            }
         }
-        Box(
-            Modifier.size(32.dp).clip(CircleShape).background(bg)
-                .then(if (kind == OutcomeKind.Skipped) Modifier.border(2.dp, c.outline, CircleShape) else Modifier),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(painterResource(icon), null, Modifier.size(16.dp), tint = fg)
-        }
-        Column(Modifier.padding(start = 14.dp)) {
-            Text(title, color = c.onSurface, style = type(15, 22, medium = true))
-            Text(sub, color = c.onSurfaceVariant, style = type(13, 18))
+        Column(Modifier.padding(start = 10.dp)) {
+            Text(title, color = c.onSurface, style = type(14, 20, medium = true))
+            Text(sub, color = c.onSurfaceVariant, style = type(12, 17))
         }
     }
 }
@@ -135,38 +131,32 @@ class DisconnectInfo(val camera: String, val since: String, val usb: Boolean)
 fun DisconnectSheet(info: DisconnectInfo, onStay: () -> Unit, onDisconnect: () -> Unit) {
     val c = MaterialTheme.colorScheme
     ModalBottomSheet(
-        onDismissRequest = onStay, containerColor = c.surfaceContainerLow,
-        scrimColor = Color.Black.copy(alpha = 0.32f), dragHandle = { SheetHandle() },
+        onDismissRequest = onStay, containerColor = c.surfaceContainer, contentColor = c.onSurface,
+        scrimColor = Color.Black.copy(alpha = 0.32f),
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        dragHandle = null,
     ) {
-        Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(48.dp).clip(CircleShape).background(c.primaryContainer), contentAlignment = Alignment.Center) {
-                    Icon(painterResource(R.drawable.ic_camera), null, Modifier.size(24.dp), tint = c.onPrimaryContainer)
-                }
-                Column(Modifier.padding(start = 14.dp)) {
-                    Text(stringResource(R.string.disconnect_title, info.camera), color = c.onSurface, style = type(22, 28, medium = true))
-                    Text(info.since, color = c.onSurfaceVariant, style = type(14, 20))
-                }
+        Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(stringResource(R.string.disconnect_title, info.camera), color = c.onSurface, style = type(20, 28, medium = true))
+                Text(info.since, color = c.onSurfaceVariant, style = type(13, 19))
             }
-            Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.surfaceContainer).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                if (info.usb) {
-                    Line(R.drawable.ic_usb, stringResource(R.string.disc_usb))
-                } else {
-                    Line(R.drawable.ic_wifi, stringResource(R.string.disc_wifi))
-                }
+            Column(Modifier.fillMaxWidth()) {
+                Box(Modifier.fillMaxWidth().height(1.dp).background(c.outlineVariant))
+                if (info.usb) Line(R.drawable.ic_usb, stringResource(R.string.disc_usb)) else Line(R.drawable.ic_wifi, stringResource(R.string.disc_wifi))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(c.outlineVariant))
                 Line(R.drawable.ic_retry, stringResource(R.string.disc_again))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(c.outlineVariant))
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 GroupButton(
-                    stringResource(R.string.stay_connected), container = c.surfaceContainerHighest, content = c.onSurface,
-                    onClick = onStay, modifier = Modifier.weight(1f), height = 56.dp, textSize = 14,
+                    stringResource(R.string.disconnect_short), container = Color.Transparent, content = c.onSurface,
+                    onClick = onDisconnect, modifier = Modifier.weight(1f).border(1.dp, c.outlineVariant, RoundedCornerShape(8.dp)),
+                    height = 50.dp, textSize = 14,
                 )
                 GroupButton(
-                    stringResource(R.string.disconnect_short), container = c.primary, content = c.onPrimary,
-                    onClick = onDisconnect, modifier = Modifier.weight(1f), height = 56.dp, textSize = 14,
+                    stringResource(R.string.stay_connected), container = c.primary, content = c.onPrimary,
+                    onClick = onStay, modifier = Modifier.weight(1f), height = 50.dp, textSize = 14,
                 )
             }
         }
@@ -176,9 +166,9 @@ fun DisconnectSheet(info: DisconnectInfo, onStay: () -> Unit, onDisconnect: () -
 @Composable
 private fun Line(icon: Int, text: String) {
     val c = MaterialTheme.colorScheme
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(painterResource(icon), null, Modifier.size(20.dp), tint = c.primary)
-        Text(text, Modifier.padding(start = 12.dp), color = c.onSurface, style = type(14, 20))
+    Row(Modifier.fillMaxWidth().padding(vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(painterResource(icon), null, Modifier.size(18.dp), tint = c.onSurfaceVariant)
+        Text(text, Modifier.padding(start = 10.dp), color = c.onSurface, style = type(13, 19))
     }
 }
 
@@ -191,37 +181,39 @@ private fun Line(icon: Int, text: String) {
  */
 @Composable
 fun DimScreen(ui: DownloadUi, onWake: () -> Unit) {
-    val dimText = Color(0xFF8192B2)
+    val dimText = Color(0xFFA6A096)
+    val dimInk = Color(0xFFF2EFE8)
+    val dimFaint = Color(0xFF777269)
     val pct = if (ui.currentTotal > 0) (ui.currentDone * 100 / ui.currentTotal).toInt().coerceIn(0, 100) else 0
     val name = ui.batch.getOrNull(ui.batchIndex - 1)?.filename ?: ""
     Box(
-        Modifier.fillMaxSize().background(Color(0xFF040710))
+        Modifier.fillMaxSize().background(Color(0xFF080808))
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Button, onClick = onWake),
     ) {
         Row(
-            Modifier.align(Alignment.TopCenter).padding(top = 28.dp).height(32.dp).clip(RoundedCornerShape(16.dp))
-                .background(Color(0xFF0C1221)).padding(start = 10.dp, end = 14.dp),
+            Modifier.align(Alignment.TopCenter).padding(top = 28.dp).height(32.dp).clip(RoundedCornerShape(4.dp))
+                .border(1.dp, Color(0xFF34322E), RoundedCornerShape(4.dp)).padding(start = 10.dp, end = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(painterResource(R.drawable.ic_phone), null, Modifier.size(16.dp), tint = dimText)
-            Text(stringResource(R.string.dim_keep), Modifier.padding(start = 8.dp), color = dimText, style = type(13, 18, medium = true))
+            Icon(painterResource(R.drawable.ic_phone), null, Modifier.size(15.dp), tint = dimText)
+            Text(stringResource(R.string.dim_keep), Modifier.padding(start = 7.dp), color = dimText, style = type(12, 18, medium = true))
         }
         Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
             Row {
-                Text("${ui.batchIndex}", Modifier.alignByBaseline(), color = Color(0xFFABCAFA), style = type(72, 80))
-                Text(stringResource(R.string.of_m, ui.batch.size), Modifier.alignByBaseline(), color = Color(0xFF7489AA), style = type(32, 40))
+                Text("${ui.batchIndex}", Modifier.alignByBaseline(), color = dimInk, style = type(64, 72, medium = true))
+                Text(stringResource(R.string.of_m, ui.batch.size), Modifier.alignByBaseline().padding(start = 6.dp), color = dimText, style = type(26, 34, medium = true))
             }
-            if (name.isNotEmpty()) Text("$name · $pct%", color = dimText, style = type(15, 22))
-            Box(Modifier.padding(vertical = 12.dp).size(104.dp), contentAlignment = Alignment.Center) {
+            if (name.isNotEmpty()) Text("$name · $pct%", color = dimText, style = type(13, 20))
+            Box(Modifier.padding(vertical = 14.dp).size(104.dp), contentAlignment = Alignment.Center) {
                 LightRing(Modifier.fillMaxSize(), ui.progress / 1000f, light = false)
-                Text("${ui.progress / 10}%", color = dimText, style = type(22, 28, medium = true))
+                Text("${ui.progress / 10}%", color = dimInk, style = type(22, 28, medium = true))
             }
-            Text("${ui.bytes} · ${ui.eta}", color = Color(0xFF7489AA), style = type(14, 20))
+            Text("${ui.bytes} · ${ui.eta}", color = dimFaint, style = type(13, 19))
         }
         Text(
             stringResource(R.string.dim_hint),
-            Modifier.align(Alignment.BottomCenter).padding(bottom = 36.dp), color = Color(0xFF607191),
-            textAlign = TextAlign.Center, style = type(13, 18),
+            Modifier.align(Alignment.BottomCenter).padding(bottom = 36.dp), color = dimFaint,
+            textAlign = TextAlign.Center, style = type(12, 18),
         )
     }
 }

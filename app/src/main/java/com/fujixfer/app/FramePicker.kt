@@ -2,7 +2,13 @@ package com.fujixfer.app
 
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
@@ -10,12 +16,19 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import android.content.Context
@@ -57,9 +70,9 @@ internal fun FramePicker(
                     failed = true
                 }
             }
-            Box(Modifier.fillMaxSize().padding(vertical = 14.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxSize().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
                 if (failed) Text(stringResource(R.string.frame_image_error))
-                else if (theme.image != null && backdrop == null) CircularProgressIndicator()
+                else if (theme.image != null && backdrop == null) LightRing(Modifier.size(28.dp))
                 else Canvas(Modifier.aspectRatio(100f / PhotoFrame.height(image)).shadow(6.dp)) {
                     drawIntoCanvas {
                         FrameRenderer.draw(it.nativeCanvas, size.width, image, caption, FrameStyle(theme, info), font, backdrop)
@@ -67,16 +80,24 @@ internal fun FramePicker(
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).heightIn(min = 40.dp),
-            horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-            Text(current.label(context),
-                modifier = Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = type(16, 22, medium = true), color = MaterialTheme.colorScheme.onSurface)
-            Text("${pager.currentPage + 1} / ${themes.size}", Modifier.padding(start = 10.dp),
-                style = type(13, 19, medium = true), color = MaterialTheme.colorScheme.onSurface)
+        Column(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            val count = themes.size.coerceAtLeast(1)
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                repeat(count.coerceAtMost(7)) { i ->
+                    val on = i == pager.currentPage
+                    Box(Modifier.size(width = if (on) 20.dp else 16.dp, height = 2.dp)
+                        .background(if (on) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant))
+                }
+            }
+            Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(current.label(context), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = type(15, 22, medium = true), color = MaterialTheme.colorScheme.onSurface)
+                Text("${pager.currentPage + 1} / ${themes.size}", Modifier.padding(start = 8.dp),
+                    style = type(12, 18), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Text(stringResource(if (photo == null) R.string.frame_sample else R.string.frame_swipe), Modifier.padding(top = 2.dp),
+                style = type(11, 16), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Text(stringResource(if (photo == null) R.string.frame_sample else R.string.frame_swipe),
-            style = type(12, 17), color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -86,40 +107,60 @@ internal fun FrameStyleDialog(style: FrameStyle, close: () -> Unit, select: (Fra
     val themes = remember { FrameThemes.all(context.getSharedPreferences("fuji", Context.MODE_PRIVATE)) }
     val pager = rememberPagerState(initialPage = themes.indexOf(style.theme).coerceAtLeast(0)) { themes.size }
     var info by remember { mutableStateOf(style.info) }
-    AlertDialog(onDismissRequest = close,
-        title = { Text(stringResource(R.string.frame_style)) },
-        text = {
-            Column(Modifier.fillMaxWidth().heightIn(max = 416.dp)) {
-                FramePicker(themes, pager, Modifier.fillMaxWidth().weight(1f), info)
-                FrameInfoControls(info) { info = it }
-                if (info.detail == FrameDetail.LOCATION) Text(stringResource(R.string.frame_gps_hint), style = type(12, 17))
+    FujiBottomSheet(onDismiss = close) { dismiss ->
+        val c = MaterialTheme.colorScheme
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                .background(c.surfaceContainer)
+                .navigationBarsPadding().padding(start = 18.dp, end = 18.dp, bottom = 16.dp),
+        ) {
+            Row(Modifier.fillMaxWidth().height(46.dp).padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.frame_style), Modifier.weight(1f), color = c.onSurface, style = type(18, 26, medium = true))
+                GlassIconButton(onClick = { dismiss(null) }) { Icon(painterResource(R.drawable.ic_close), stringResource(R.string.close), Modifier.size(19.dp), tint = c.onSurface) }
             }
-        },
-        confirmButton = {
-            TextButton(enabled = !pager.isScrollInProgress, onClick = { select(FrameStyle(themes[pager.currentPage], info)) }) {
-                Text(stringResource(R.string.device_save))
+            FramePicker(themes, pager, Modifier.fillMaxWidth().height(300.dp), info)
+            FrameInfoControls(info) { info = it }
+            if (info.detail == FrameDetail.LOCATION) {
+                Text(stringResource(R.string.frame_gps_hint), color = c.onSurfaceVariant, style = type(11, 17), modifier = Modifier.padding(top = 4.dp))
             }
-        },
-        dismissButton = { GlassTextButton(onClick = close) { Text(stringResource(R.string.cancel)) } })
+            Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                FujiButton(stringResource(R.string.cancel), { dismiss(null) }, Modifier.weight(1f), ButtonKind.Outlined, height = 48.dp)
+                FujiButton(stringResource(R.string.device_save), {
+                    val picked = FrameStyle(themes[pager.currentPage], info)
+                    dismiss { select(picked) }
+                }, Modifier.weight(1.3f), ButtonKind.Filled, enabled = !pager.isScrollInProgress, height = 48.dp)
+            }
+        }
+    }
 }
 
 @Composable
 internal fun FrameInfoControls(info: FrameInfo, enabled: Boolean = true, update: (FrameInfo) -> Unit) {
     var editing by rememberSaveable { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton({ editing = true }, enabled = enabled, modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(horizontal = 8.dp)) {
-            Text(info.text.ifBlank { stringResource(R.string.frame_lens) }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val c = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(8.dp)
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(
+            Modifier.weight(1f).height(40.dp).clip(shape).border(1.dp, c.outlineVariant, shape)
+                .clickable(enabled = enabled, role = Role.Button) { editing = true }.padding(horizontal = 10.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Text(info.text.ifBlank { stringResource(R.string.frame_lens) }, color = if (enabled) c.onSurface else c.onSurfaceVariant,
+                style = type(12, 17, medium = true), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Box(Modifier.weight(1f)) {
-            OutlinedButton({ expanded = true }, enabled = enabled, modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 8.dp)) {
-                Text(stringResource(info.detail.label), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false))
-                Icon(painterResource(R.drawable.ic_chevron_down), null, Modifier.size(18.dp))
+            Row(
+                Modifier.fillMaxWidth().height(40.dp).clip(shape).border(1.dp, c.outlineVariant, shape)
+                    .clickable(enabled = enabled, role = Role.Button) { expanded = true }.padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(stringResource(info.detail.label), color = if (enabled) c.onSurface else c.onSurfaceVariant,
+                    style = type(12, 17, medium = true), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f))
+                Icon(painterResource(R.drawable.ic_chevron_down), null, Modifier.size(15.dp), tint = c.onSurfaceVariant)
             }
-            DropdownMenu(expanded, { expanded = false }) {
+            DropdownMenu(expanded, { expanded = false }, shape = shape, containerColor = c.surfaceContainer) {
                 FrameDetail.entries.forEach { item ->
                     DropdownMenuItem(text = { Text(stringResource(item.label)) }, onClick = {
                         expanded = false
@@ -131,16 +172,22 @@ internal fun FrameInfoControls(info: FrameInfo, enabled: Boolean = true, update:
     }
     if (editing) {
         var value by rememberSaveable { mutableStateOf(info.text) }
-        AlertDialog(onDismissRequest = { editing = false }, title = { Text(stringResource(R.string.frame_lens)) },
-            text = {
-                OutlinedTextField(value, { if (it.length <= 42) value = it.replace('\n', ' ').replace('\r', ' ') },
-                    singleLine = true, supportingText = { Text(stringResource(R.string.frame_lens_hint)) })
-            },
-            dismissButton = { TextButton({ editing = false }) { Text(stringResource(R.string.cancel)) } },
-            confirmButton = {
-                TextButton({ update(info.copy(text = value.trim())); editing = false }) {
-                    Text(stringResource(R.string.device_save))
-                }
-            })
+        FujiDialog(
+            onDismiss = { editing = false },
+            title = stringResource(R.string.frame_lens),
+            dismissText = stringResource(R.string.cancel),
+            confirmText = stringResource(R.string.device_save),
+            onConfirm = { update(info.copy(text = value.trim())); editing = false },
+        ) {
+            FujiField(
+                value = value,
+                onValueChange = { if (it.length <= 42) value = it.replace('\n', ' ').replace('\r', ' ') },
+                hint = stringResource(R.string.frame_lens),
+                enabled = true,
+                modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Text),
+            )
+            Text(stringResource(R.string.frame_lens_hint), color = c.onSurfaceVariant, style = type(11, 17))
+        }
     }
 }

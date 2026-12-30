@@ -60,6 +60,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -126,8 +128,10 @@ internal fun ConnectionOptions(
     pass: String,
     onPass: (String) -> Unit,
     a: ConnectActions,
+    onClose: (() -> Unit)? = null,
 ) {
     val target = if (ui.useWifi) 0 else 1
+    var manualPage by rememberSaveable { mutableStateOf(false) }
     val pager = rememberPagerState(initialPage = target) { 2 }
     val focus = LocalFocusManager.current
     val currentUi by rememberUpdatedState(ui)
@@ -147,7 +151,23 @@ internal fun ConnectionOptions(
             }
         }
     }
-    Column(Modifier.fillMaxSize()) {
+    if (manualPage) {
+        ManualWifiPage(
+            ui, ssid, onSsid, pass, onPass,
+            onBack = { manualPage = false; if (ui.manualOpen) a.onManualToggle() },
+            onConnect = { if (ui.canConnect) a.onManualConnect() },
+        )
+        return
+    }
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer)) {
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 0.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.connection_title), Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface,
+                style = type(20, 28, medium = true))
+            if (onClose != null) GlassIconButton(onClick = onClose) {
+                Icon(painterResource(R.drawable.ic_close), contentDescription = stringResource(R.string.close), tint = MaterialTheme.colorScheme.onSurface)
+            }
+        }
         Segmented(pager, ui.canConnect, a.onWifi, a.onUsb)
         HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth(),
             userScrollEnabled = ui.canConnect, beyondViewportPageCount = 1) { page ->
@@ -158,8 +178,8 @@ internal fun ConnectionOptions(
                 Column(if (compact) Modifier.fillMaxSize().verticalScroll(scroll) else Modifier.fillMaxSize()) {
                     val body = if (compact) Modifier.fillMaxWidth()
                         else Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll)
-                    Column(body.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
-                        if (wireless) WifiBody(ui, ssid, onSsid, pass, onPass, a) else UsbBody(ui)
+                    Column(body.padding(start = 18.dp, end = 18.dp, bottom = 8.dp)) {
+                        if (wireless) WifiBody(ui, ssid, onSsid, pass, onPass, a) { manualPage = true } else UsbBody(ui)
                     }
                     ConnectionFooter(wireless, ui, a)
                 }
@@ -169,157 +189,164 @@ internal fun ConnectionOptions(
 }
 
 @Composable
+private fun ManualWifiPage(
+    ui: ConnectUi, ssid: String, onSsid: (String) -> Unit, pass: String, onPass: (String) -> Unit,
+    onBack: () -> Unit, onConnect: () -> Unit,
+) {
+    val c = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxSize().background(c.surfaceContainer).padding(horizontal = 18.dp)) {
+        Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+            GlassIconButton(onClick = onBack) {
+                Icon(painterResource(R.drawable.ic_back), contentDescription = stringResource(R.string.back), tint = c.onSurface)
+            }
+            Text(stringResource(R.string.manual_connection), Modifier.padding(start = 2.dp), color = c.onSurface, style = type(17, 24, medium = true))
+        }
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 8.dp)) {
+            Text(stringResource(R.string.manual_overline), color = c.onSurfaceVariant, style = type(11, 16, medium = true))
+            Text(stringResource(R.string.manual_page_title), Modifier.padding(top = 4.dp), color = c.onSurface, style = type(24, 32, medium = true))
+            Text(stringResource(R.string.manual_hint), Modifier.padding(top = 6.dp), color = c.onSurfaceVariant, style = type(13, 20))
+            FujiField(ssid, onSsid, stringResource(R.string.manual_ssid), ui.canConnect, Modifier.fillMaxWidth().padding(top = 18.dp))
+            FujiField(pass, onPass, stringResource(R.string.manual_pass), ui.canConnect, Modifier.fillMaxWidth().padding(top = 10.dp), password = true)
+            Text(stringResource(R.string.manual_hint), Modifier.padding(top = 9.dp), color = c.onSurfaceVariant, style = type(11, 17))
+        }
+        FujiButton(stringResource(R.string.manual_connect), onConnect, Modifier.fillMaxWidth().padding(bottom = 16.dp),
+            kind = ButtonKind.Filled, enabled = ui.canConnect, height = 54.dp, icon = R.drawable.ic_wifi)
+    }
+}
+
+@Composable
 private fun ConnectionFooter(wireless: Boolean, ui: ConnectUi, a: ConnectActions) {
-    Column(Modifier.fillMaxWidth().padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 16.dp)) {
+    Column(Modifier.fillMaxWidth().padding(start = 18.dp, top = 8.dp, end = 18.dp, bottom = 14.dp)) {
         FujiButton(
             if (wireless) stringResource(R.string.connect) else stringResource(R.string.connect_usb), { if (wireless == ui.useWifi) a.onConnect() }, Modifier.fillMaxWidth(),
-            kind = ButtonKind.Filled, enabled = ui.canConnect, height = 64.dp,
+            kind = ButtonKind.Filled, enabled = ui.canConnect, height = 54.dp,
             icon = if (wireless) R.drawable.ic_wifi else R.drawable.ic_usb,
         )
         if (wireless) {
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FujiButton(stringResource(R.string.pair_new_camera), a.onRepair, Modifier.weight(1f), kind = ButtonKind.Text, enabled = ui.canConnect)
-                FujiButton(
-                    if (ui.manualOpen) stringResource(R.string.manual_close) else stringResource(R.string.manual_connection), a.onManualToggle, Modifier.weight(1f),
-                    kind = ButtonKind.Text,
-                )
+            Box(Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = Alignment.Center) {
+                FujiButton(stringResource(R.string.pair_new_camera), a.onRepair, kind = ButtonKind.Text, enabled = ui.canConnect, height = 38.dp)
             }
         }
     }
 }
 
-/** Fixed-width targets with a separate composited indicator. No per-frame text measurement. */
+/** Underline tabs: Wi-Fi and USB are mutually exclusive connection choices, not filters. */
 @Composable
 private fun Segmented(pager: PagerState, enabled: Boolean, onWifi: () -> Unit, onUsb: () -> Unit) {
     val useWifi = pager.currentPage == 0
-    Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth().height(64.dp)
-        .glass(tone = Glass.Soft).selectableGroup().padding(4.dp)) {
-        Box(Modifier.fillMaxHeight().fillMaxWidth(.5f).graphicsLayer {
-            translationX = size.width * (pager.currentPage + pager.currentPageOffsetFraction).coerceIn(0f, 1f)
-        }.glass(tone = Glass.Clear))
-        Row(Modifier.fillMaxSize()) {
-            ModeTab(Modifier.weight(1f), R.drawable.sky_wifi, R.string.tab_wifi, useWifi, enabled, onWifi)
+    val c = MaterialTheme.colorScheme
+    Column(Modifier.padding(horizontal = 18.dp).fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().height(46.dp).selectableGroup()) {
+            ModeTab(Modifier.weight(1f), R.drawable.ic_wifi, R.string.tab_wifi, useWifi, enabled, onWifi)
             ModeTab(Modifier.weight(1f), R.drawable.ic_usb, R.string.tab_usb, !useWifi, enabled, onUsb)
         }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(c.outlineVariant))
     }
 }
 
 @Composable
 private fun ModeTab(modifier: Modifier, icon: Int, label: Int, selected: Boolean, enabled: Boolean, click: () -> Unit) {
-    val tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-    Row(modifier.fillMaxHeight().clip(CircleShape)
-        .selectable(selected = selected, interactionSource = remember { MutableInteractionSource() },
-            indication = null, enabled = enabled, role = Role.Tab, onClick = click),
-        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-        Icon(painterResource(icon), null, Modifier.size(22.dp), tint = tint)
-        Spacer(Modifier.width(8.dp))
-        Text(stringResource(label), color = tint, style = type(15, 21, medium = true), maxLines = 1)
-    }
-}
-
-/** The camera's circle (88 dp), with a small round badge on its lower right edge, ringed with the card colour. */
-@Composable
-private fun HeroCircle(icon: Int, badge: Int? = null) {
     val c = MaterialTheme.colorScheme
-    Box(Modifier.size(96.dp)) {
-        Box(Modifier.size(88.dp).glass(tone = Glass.Selected).padding(24.dp)) {
-            Icon(painterResource(icon), null, Modifier.fillMaxSize(), tint = c.onPrimaryContainer)
+    val tint = if (selected) c.onSurface else c.onSurfaceVariant
+    Box(
+        modifier.fillMaxHeight()
+            .selectable(selected = selected, interactionSource = remember { MutableInteractionSource() },
+                indication = null, enabled = enabled, role = Role.Tab, onClick = click),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(painterResource(icon), null, Modifier.size(18.dp), tint = tint)
+            Spacer(Modifier.width(7.dp))
+            Text(stringResource(label), color = tint, style = type(14, 20, medium = selected), maxLines = 1)
         }
-        if (badge != null) {
-            Box(
-                Modifier.align(Alignment.BottomEnd).size(36.dp).clip(CircleShape).background(c.surfaceContainer).padding(3.dp)
-                    .clip(CircleShape).background(c.tertiary).padding(7.dp),
-            ) {
-                Icon(painterResource(badge), null, Modifier.fillMaxSize(), tint = c.onTertiary)
-            }
+        if (selected) {
+            Box(Modifier.align(Alignment.BottomCenter).width(42.dp).height(2.dp).background(c.onSurface))
         }
     }
 }
 
 @Composable
-private fun WifiBody(ui: ConnectUi, ssid: String, onSsid: (String) -> Unit, pass: String, onPass: (String) -> Unit, a: ConnectActions) {
+private fun WifiBody(
+    ui: ConnectUi, ssid: String, onSsid: (String) -> Unit, pass: String, onPass: (String) -> Unit,
+    a: ConnectActions, onManualOpen: () -> Unit,
+) {
     val c = MaterialTheme.colorScheme
     val modelName = remember(ui.cameraName) { DisplayNames.galleryModel(ui.cameraName) }
     var howOpen by rememberSaveable { mutableStateOf(false) }
-    // the camera: circle, name, pairing chip and what the app knows of its Wi-Fi
-    Column(
-        Modifier.padding(top = 24.dp).fillMaxWidth().padding(horizontal = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(modelName, color = c.onSurface, textAlign = TextAlign.Center, style = type(24, 32, medium = true))
-        Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.padding(top = 14.dp).fillMaxWidth()) {
+        Column(Modifier.padding(start = 2.dp)) {
+            Text(modelName, color = c.onSurface, style = type(17, 24, medium = true), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(5.dp).clip(CircleShape).background(Color(0xFF2E7CF6)))
+                val status = listOf(ui.pairTag, ui.wifiTag).filter { it.isNotBlank() }.joinToString(" · ")
+                Text(status, Modifier.padding(start = 6.dp), color = c.onSurfaceVariant, style = type(12, 17), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        val hint = ui.hint.ifBlank { stringResource(R.string.pair_hint) }
+        if (hint.isNotEmpty()) {
+            Text(hint, Modifier.padding(top = 8.dp, start = 2.dp, end = 2.dp), color = c.onSurfaceVariant, style = type(12, 18))
+        }
+
+        if (ui.lastWhen.isNotEmpty()) {
             Row(
-                Modifier.height(32.dp).padding(horizontal = 12.dp),
+                Modifier.padding(top = 12.dp).fillMaxWidth().padding(horizontal = 2.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(painterResource(R.drawable.ic_bluetooth), null, Modifier.size(16.dp), tint = c.onSecondaryContainer)
-                Text(ui.pairTag, Modifier.padding(start = 6.dp), color = c.onSecondaryContainer, style = type(14, 20, medium = true), maxLines = 1)
+                Column(Modifier.weight(1f)) {
+                    Text("${stringResource(R.string.last_session)} · ${ui.lastWhen}", color = c.onSurfaceVariant, style = type(11, 16))
+                    if (ui.lastText.isNotEmpty()) {
+                        Text(ui.lastText, Modifier.padding(top = 3.dp), color = c.onSurface, style = type(14, 20, medium = true))
+                    }
+                }
+                Icon(painterResource(R.drawable.ic_clock), null, Modifier.size(18.dp), tint = c.onSurfaceVariant)
             }
         }
-        if (ui.hint.isNotEmpty()) {
-            Text(ui.hint, Modifier.padding(top = 12.dp), color = c.onSurfaceVariant, textAlign = TextAlign.Center, style = type(14, 20))
-        }
-    }
 
-    if (ui.lastWhen.isNotEmpty()) {
-        Column(
-            Modifier.padding(top = 12.dp).fillMaxWidth().glass(RoundedCornerShape(28.dp), Glass.Clear)
-                .padding(start = 20.dp, top = 16.dp, end = 16.dp, bottom = 16.dp),
+        // connection guide, folded away
+        val turn by animateFloatAsState(if (howOpen) 180f else 0f, tween(200), label = "chevron")
+        Row(
+            Modifier.padding(top = 8.dp).fillMaxWidth().height(46.dp)
+                .clickable(role = Role.Button, onClick = { howOpen = !howOpen }),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.last_session), Modifier.weight(1f), color = c.primary, style = type(14, 20, medium = true))
-                if (ui.lastWhen.isNotEmpty()) Text(ui.lastWhen, color = c.onSurfaceVariant, style = type(13, 18))
-            }
-            if (ui.lastText.isNotEmpty()) {
-                Text(ui.lastText, Modifier.padding(top = 4.dp), color = c.onSurface, style = type(16, 24))
+            Text(stringResource(R.string.how_it_works), Modifier.weight(1f), color = c.onSurface, style = type(14, 20, medium = true))
+            Icon(
+                painterResource(R.drawable.ic_chevron_down), null,
+                Modifier.size(18.dp).graphicsLayer { rotationZ = turn }, tint = c.onSurfaceVariant,
+            )
+        }
+        SmoothReveal(howOpen) {
+            Column(Modifier.padding(bottom = 4.dp)) {
+                HowStep(1, stringResource(R.string.how_1), stringResource(R.string.how_1_sub))
+                HowStep(2, stringResource(R.string.how_2), stringResource(R.string.how_2_sub))
+                HowStep(3, stringResource(R.string.how_3), stringResource(R.string.how_3_sub))
+                if (ui.paired) {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                        FujiButton(
+                            stringResource(R.string.forget_paired), a.onForget, kind = ButtonKind.Text, enabled = ui.canConnect,
+                            height = 38.dp, contentColor = c.onSurfaceVariant,
+                        )
+                    }
+                }
             }
         }
-    }
 
-
-    // stringResource(R.string.how_it_works): folded away, the steps behind a chevron
-    val turn by animateFloatAsState(if (howOpen) 180f else 0f, tween(200), label = "chevron")
-    Row(
-        Modifier.padding(top = 4.dp).height(48.dp)
-            .clickable(role = Role.Button, onClick = { howOpen = !howOpen }).padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(stringResource(R.string.how_it_works), color = c.primary, style = type(14, 20, medium = true))
-        Icon(
-            painterResource(R.drawable.ic_chevron_down), null,
-            Modifier.padding(start = 4.dp).size(20.dp).graphicsLayer { rotationZ = turn }, tint = c.primary,
-        )
-    }
-    if (howOpen) {
-        Column(Modifier.animateContentSize()) {
-            HowStep(1, stringResource(R.string.how_1), stringResource(R.string.how_1_sub))
-            HowStep(2, stringResource(R.string.how_2), stringResource(R.string.how_2_sub))
-            HowStep(3, stringResource(R.string.how_3), stringResource(R.string.how_3_sub))
-            if (ui.paired) {
-                FujiButton(
-                    stringResource(R.string.forget_paired), a.onForget, kind = ButtonKind.Text, enabled = ui.canConnect,
-                    height = 40.dp, contentColor = c.onSurfaceVariant,
-                )
-            }
-        }
-    }
-
-    // manual connection (Wi-Fi started from the camera menu)
-    if (ui.manualOpen) {
-        Column(
-            Modifier.padding(top = 4.dp, bottom = 8.dp).fillMaxWidth().glass(RoundedCornerShape(28.dp), Glass.Clear).padding(16.dp),
+        // Manual Wi-Fi is a single entry row; the form lives on its own page.
+        Row(
+            Modifier.padding(top = 6.dp).fillMaxWidth()
+                .clickable(role = Role.Button) {
+                    if (!ui.manualOpen) a.onManualToggle()
+                    onManualOpen()
+                }.padding(horizontal = 2.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(stringResource(R.string.manual_connection), Modifier.padding(bottom = 4.dp), color = c.primary, style = type(14, 20, medium = true))
-            Text(
-                stringResource(R.string.manual_hint), Modifier.padding(bottom = 12.dp),
-                color = c.onSurfaceVariant, style = type(14, 20),
-            )
-            FujiField(ssid, onSsid, stringResource(R.string.manual_ssid), ui.canConnect, Modifier.fillMaxWidth())
-            FujiField(pass, onPass, stringResource(R.string.manual_pass), ui.canConnect, Modifier.padding(top = 8.dp).fillMaxWidth(), password = true)
-            FujiButton(
-                stringResource(R.string.manual_connect), a.onManualConnect, Modifier.padding(top = 12.dp).fillMaxWidth(),
-                kind = ButtonKind.Tonal, enabled = ui.canConnect,
-            )
+            Icon(painterResource(R.drawable.ic_wifi), null, Modifier.size(18.dp), tint = c.onSurface)
+            Column(Modifier.weight(1f).padding(start = 10.dp, end = 6.dp)) {
+                Text(stringResource(R.string.manual_connection), color = c.onSurface, style = type(14, 20, medium = true))
+                Text(stringResource(R.string.manual_hint), color = c.onSurfaceVariant, style = type(11, 16),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Icon(painterResource(R.drawable.ic_chevron_right), null, Modifier.size(16.dp), tint = c.onSurfaceVariant)
         }
     }
 }
@@ -327,13 +354,11 @@ private fun WifiBody(ui: ConnectUi, ssid: String, onSsid: (String) -> Unit, pass
 @Composable
 private fun HowStep(n: Int, title: String, sub: String) {
     val c = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(40.dp).clip(CircleShape).background(c.secondaryContainer), contentAlignment = Alignment.Center) {
-            Text("$n", color = c.onSecondaryContainer, style = type(16, 24, medium = true))
-        }
-        Column(Modifier.padding(start = 16.dp)) {
-            Text(title, color = c.onSurface, style = type(16, 24))
-            Text(sub, color = c.onSurfaceVariant, style = type(14, 20))
+    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("$n", Modifier.width(22.dp), color = c.onSurfaceVariant, style = type(12, 18, medium = true))
+        Column(Modifier.padding(start = 4.dp)) {
+            Text(title, color = c.onSurface, style = type(13, 20, medium = true))
+            Text(sub, color = c.onSurfaceVariant, style = type(11, 17))
         }
     }
 }
@@ -341,24 +366,19 @@ private fun HowStep(n: Int, title: String, sub: String) {
 @Composable
 private fun UsbBody(ui: ConnectUi) {
     val c = MaterialTheme.colorScheme
-    Column(
-        Modifier.padding(top = 16.dp).fillMaxWidth().glass(RoundedCornerShape(28.dp), Glass.Clear)
-            .padding(start = 24.dp, top = 28.dp, end = 24.dp, bottom = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        HeroCircle(R.drawable.ic_usb)
-        Text(stringResource(R.string.usb_plug), Modifier.padding(top = 16.dp), color = c.onSurface, style = type(24, 30))
-        Text(
-            stringResource(R.string.usb_hint) + "\n\n" + stringResource(R.string.camera_delete_hint),
-            Modifier.padding(top = 12.dp), color = c.onSurfaceVariant, textAlign = TextAlign.Center, style = type(14, 20),
-        )
-        val tag = RoundedCornerShape(8.dp)
-        Box(
-            Modifier.padding(top = 16.dp).height(32.dp).padding(horizontal = 12.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(ui.usbStatus, color = c.onSurfaceVariant, style = type(14, 20, medium = true))
+    Column(Modifier.padding(top = 18.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(72.dp).clip(CircleShape).border(1.dp, c.outlineVariant, CircleShape), contentAlignment = Alignment.Center) {
+            Icon(painterResource(R.drawable.ic_usb), null, Modifier.size(30.dp), tint = c.onSurface)
         }
+        Text(stringResource(R.string.usb_plug), Modifier.padding(top = 14.dp), color = c.onSurface, style = type(18, 26, medium = true))
+        Text(
+            stringResource(R.string.usb_hint),
+            Modifier.padding(top = 8.dp), color = c.onSurfaceVariant, textAlign = TextAlign.Center, style = type(13, 20),
+        )
+        Text(
+            ui.usbStatus, Modifier.padding(top = 10.dp),
+            color = c.onSurfaceVariant, style = type(12, 18, medium = true),
+        )
     }
 }
 
@@ -507,100 +527,108 @@ fun errorUiFor(ctx: android.content.Context, detail: String, log: String): Error
 }
 
 @Composable
-fun ErrorScreen(ui: ErrorUi, onBack: () -> Unit, onCopy: () -> Unit, onRetry: () -> Unit, onRepair: () -> Unit) {
+fun ErrorScreen(
+    ui: ErrorUi, onBack: () -> Unit, onCopy: () -> Unit, onRetry: () -> Unit, onRepair: () -> Unit,
+    onLog: (() -> Unit)? = null,
+) {
     val c = MaterialTheme.colorScheme
+    var tipsOpen by rememberSaveable { mutableStateOf(false) }
+    val turn by animateFloatAsState(if (tipsOpen) 180f else 0f, tween(200), label = "tipsChevron")
     Column(Modifier.fillMaxSize()) {
         Row(
-            Modifier.fillMaxWidth().height(64.dp).padding(start = 4.dp, end = 16.dp),
+            Modifier.fillMaxWidth().height(56.dp).padding(start = 6.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             GlassIconButton(onClick = onBack) {
                 Icon(painterResource(R.drawable.ic_back), contentDescription = stringResource(R.string.back), tint = c.onSurface)
             }
-            Text(stringResource(R.string.connection_title), Modifier.padding(start = 4.dp), color = c.onSurface, style = type(22, 28))
+            Text(stringResource(R.string.error_screen_title), Modifier.padding(start = 2.dp), color = c.onSurface, style = type(20, 28, medium = true))
+            Spacer(Modifier.weight(1f))
+            if (onLog != null) {
+                GlassTextButton(onClick = onLog) { Text(stringResource(R.string.cd_log)) }
+            }
         }
 
         Column(
             Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, top = 8.dp, end = 16.dp),
-        ) {
-            // icon and title side by side, the message below
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(64.dp).clip(CircleShape).background(c.errorContainer).padding(17.dp)) {
-                    Icon(painterResource(ui.icon), null, Modifier.fillMaxSize(), tint = c.onErrorContainer)
-                }
-                Text(
-                    ui.title, Modifier.padding(start = 16.dp).weight(1f),
-                    color = c.onSurface, style = type(24, 30, medium = true),
-                )
-            }
-            if (ui.message.isNotEmpty() && ui.message != ui.title + ".") {
-                Text(ui.message, Modifier.padding(top = 12.dp), color = c.onSurfaceVariant, style = type(15, 22))
-            }
-
-            // what this attempt got through, with the time of each step, and where it stopped
-            if (ui.events.isNotEmpty()) {
-                Column(
-                    Modifier.padding(top = 16.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(c.surfaceContainer)
-                        .padding(start = 16.dp, top = 14.dp, end = 16.dp, bottom = 8.dp),
-                ) {
-                    Text(stringResource(R.string.what_happened), color = c.primary, style = type(14, 20, medium = true))
-                    ui.events.forEach { e -> EventRow(e) }
-                }
-            }
-
-            if (ui.tips.isNotEmpty()) {
-                Column(
-                    Modifier.padding(top = 12.dp, bottom = 8.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp))
-                        .background(c.surfaceContainer).padding(start = 16.dp, top = 14.dp, end = 16.dp, bottom = 8.dp),
-                ) {
-                    Text(stringResource(R.string.things_that_help), color = c.primary, style = type(14, 20, medium = true))
-                    ui.tips.forEach { (icon, text) -> Tip(icon, text) }
-                }
-            }
-        }
-
-        Column(Modifier.fillMaxWidth().padding(16.dp)) {
-            FujiButton(stringResource(R.string.retry), onRetry, Modifier.fillMaxWidth(), kind = ButtonKind.Filled, height = 60.dp, icon = R.drawable.ic_retry)
-            Row(Modifier.padding(top = 8.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FujiButton(
-                    stringResource(R.string.copy_details), onCopy, Modifier.weight(1f), kind = ButtonKind.Outlined,
-                    icon = R.drawable.ic_copy, contentColor = c.onSurface,
-                )
-                FujiButton(stringResource(R.string.pair_new_camera), onRepair, Modifier.weight(1f), kind = ButtonKind.Text)
-            }
-        }
-    }
-}
-
-@Composable
-private fun EventRow(e: ConnectEvent) {
-    val c = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            Modifier.size(24.dp).clip(CircleShape).background(if (e.ok) c.primary else c.error),
-            contentAlignment = Alignment.Center,
+                .padding(start = 22.dp, top = 10.dp, end = 22.dp),
         ) {
             Icon(
-                painterResource(if (e.ok) R.drawable.ic_check else R.drawable.ic_close), null,
-                Modifier.size(if (e.ok) 16.dp else 14.dp), tint = if (e.ok) c.onPrimary else c.onError,
+                painterResource(R.drawable.ic_warning), null, Modifier.align(Alignment.CenterHorizontally).padding(top = 20.dp).size(54.dp),
+                tint = c.onSurface,
             )
-        }
-        Text(e.text, Modifier.weight(1f).padding(start = 12.dp, end = 8.dp), color = c.onSurface, style = type(14, 20))
-        Text(
-            e.time, color = c.onSurfaceVariant,
-            style = type(12, 16).copy(fontFeatureSettings = "tnum"),
-        )
-    }
-}
+            Text(
+                ui.title, Modifier.fillMaxWidth().padding(top = 16.dp),
+                color = c.onSurface, textAlign = TextAlign.Center, style = type(25, 34, medium = true),
+            )
+            if (ui.message.isNotEmpty() && ui.message != ui.title + ".") {
+                Text(ui.message, Modifier.fillMaxWidth().padding(top = 8.dp), color = c.onSurfaceVariant,
+                    textAlign = TextAlign.Center, style = type(13, 21))
+            }
 
-@Composable
-private fun Tip(icon: Int, text: String) {
-    val c = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(32.dp).clip(CircleShape).background(c.secondaryContainer).padding(7.dp)) {
-            Icon(painterResource(icon), null, Modifier.fillMaxSize(), tint = c.onSecondaryContainer)
+            // possible solutions: collapsed by default, nonlinear reveal when tapped
+            if (ui.tips.isNotEmpty()) {
+                Column(Modifier.padding(top = 22.dp).fillMaxWidth()) {
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(c.surfaceContainer)
+                            .clickable(role = Role.Button) { tipsOpen = !tipsOpen }
+                            .padding(horizontal = 12.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(painterResource(R.drawable.ic_info), null, Modifier.size(16.dp), tint = c.onSurfaceVariant)
+                        Column(Modifier.weight(1f).padding(start = 9.dp)) {
+                            Text(stringResource(R.string.error_solutions), color = c.onSurface, style = type(13, 18, medium = true))
+                            Text(
+                                stringResource(if (tipsOpen) R.string.error_solutions_open_n else R.string.error_solutions_n, ui.tips.size),
+                                color = c.onSurfaceVariant, style = type(11, 16),
+                            )
+                        }
+                        Icon(painterResource(R.drawable.ic_chevron_down), null,
+                            Modifier.size(18.dp).graphicsLayer { rotationZ = turn }, tint = c.onSurfaceVariant)
+                    }
+                    SmoothReveal(tipsOpen) {
+                        Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                            ui.tips.forEach { (icon, text) ->
+                                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(painterResource(icon), null, Modifier.size(17.dp), tint = c.onSurfaceVariant)
+                                    Text(text, Modifier.padding(start = 10.dp), color = c.onSurface, style = type(12, 19))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // short log: only the last two key events
+            if (ui.events.isNotEmpty()) {
+                Column(Modifier.padding(top = 16.dp).fillMaxWidth()) {
+                    ui.events.takeLast(2).forEach { e ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                e.time, Modifier.width(62.dp), color = c.onSurfaceVariant,
+                                style = type(11, 16).copy(fontFeatureSettings = "tnum"),
+                            )
+                            Box(Modifier.size(5.dp).clip(CircleShape).background(if (e.ok) c.outline else c.error))
+                            Text(
+                                e.text, Modifier.weight(1f).padding(start = 8.dp),
+                                color = if (e.ok) c.onSurfaceVariant else c.onSurface,
+                                style = type(12, 18), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(28.dp))
         }
-        Text(text, Modifier.padding(start = 12.dp), color = c.onSurface, style = type(14, 20))
+
+        Column(Modifier.fillMaxWidth().padding(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 16.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                FujiButton(stringResource(R.string.pair_new_camera), onRepair, Modifier.weight(1f), kind = ButtonKind.Outlined, height = 50.dp)
+                FujiButton(stringResource(R.string.retry), onRetry, Modifier.weight(1f), kind = ButtonKind.Filled, height = 50.dp, icon = R.drawable.ic_retry)
+            }
+            Box(Modifier.fillMaxWidth().padding(top = 6.dp), contentAlignment = Alignment.Center) {
+                GlassTextButton(onClick = onCopy) { Text(stringResource(R.string.copy_details), color = c.onSurfaceVariant) }
+            }
+        }
     }
 }

@@ -12,6 +12,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import com.fujixfer.core.FujiBle
 import java.util.Date
@@ -60,26 +61,21 @@ internal sealed class AppDialog {
 internal fun AppDialogs(appDialog: AppDialog?, close: () -> Unit) {
     when (val d = appDialog) {
         null -> {}
-        is AppDialog.Confirm -> androidx.compose.material3.AlertDialog(
-            onDismissRequest = {
+        is AppDialog.Confirm -> FujiDialog(
+            onDismiss = {
                 close()
                 d.onDismiss()
             },
-            title = { androidx.compose.material3.Text(d.title) },
-            text = { androidx.compose.material3.Text(d.message) },
-            confirmButton = {
-                GlassTextButton(onClick = {
-                    close()
-                    d.onConfirm()
-                }) { androidx.compose.material3.Text(d.confirm) }
+            title = d.title,
+            dismissText = d.dismiss,
+            confirmText = d.confirm,
+            onConfirm = {
+                close()
+                d.onConfirm()
             },
-            dismissButton = {
-                GlassTextButton(onClick = {
-                    close()
-                    d.onDismiss()
-                }) { androidx.compose.material3.Text(d.dismiss) }
-            },
-        )
+        ) {
+            androidx.compose.material3.Text(d.message, color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant, style = type(13, 20))
+        }
     }
 }
 

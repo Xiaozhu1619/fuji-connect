@@ -2,7 +2,11 @@ package com.fujixfer.app
 
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -56,11 +60,11 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun ScreenBar(title: String, onBack: () -> Unit) {
     val c = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         GlassIconButton(onClick = onBack) {
-            Icon(painterResource(R.drawable.ic_back), contentDescription = stringResource(R.string.back), tint = c.onSurface)
+            Icon(painterResource(R.drawable.ic_back), contentDescription = stringResource(R.string.back), Modifier.size(22.dp), tint = c.onSurface)
         }
-        if (title.isNotEmpty()) Text(title, Modifier.padding(start = 4.dp), color = c.onSurface, style = type(22, 28))
+        if (title.isNotEmpty()) Text(title, Modifier.padding(start = 2.dp), color = c.onSurface, style = type(20, 28, medium = true))
     }
 }
 
@@ -74,9 +78,9 @@ internal fun groupShape(i: Int, n: Int, outer: Dp = 18.dp, inner: Dp = 0.dp): Ro
 
 /** The 88 dp circle at the top of the setup screens. */
 @Composable
-private fun BigCircle(icon: Int, container: Color, content: Color, size: Dp = 88.dp) {
-    Box(Modifier.size(size).clip(CircleShape).background(container), contentAlignment = Alignment.Center) {
-        Icon(painterResource(icon), null, Modifier.size(size * 0.45f), tint = content)
+private fun BigCircle(icon: Int, container: Color, content: Color, size: Dp = 68.dp) {
+    Box(Modifier.size(size).clip(CircleShape).border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape), contentAlignment = Alignment.Center) {
+        Icon(painterResource(icon), null, Modifier.size(size * 0.40f), tint = MaterialTheme.colorScheme.onSurface)
     }
 }
 
@@ -99,7 +103,7 @@ class SettingRow(
 
 class SettingGroup(val title: String, val rows: List<SettingRow>)
 
-/** "Impostazioni": groups of joined rows under a small coloured title. */
+/** "Settings": flat hairline groups on paper, no rounded cards. */
 @Composable
 fun SettingsScreen(groups: List<SettingGroup>, onBack: () -> Unit) {
     val c = MaterialTheme.colorScheme
@@ -107,18 +111,17 @@ fun SettingsScreen(groups: List<SettingGroup>, onBack: () -> Unit) {
         ScreenBar(stringResource(R.string.cd_settings), onBack)
         Column(
             Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .padding(start = 18.dp, end = 18.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             groups.forEach { g ->
-                Column {
-                    Text(g.title, Modifier.padding(start = 14.dp, bottom = 7.dp), color = c.onSurfaceVariant, style = type(13, 18, medium = true))
-                    Column(Modifier.clip(RoundedCornerShape(18.dp)).background(c.surfaceContainer)) {
-                        g.rows.forEachIndexed { i, r ->
-                            if (i > 0) androidx.compose.material3.HorizontalDivider(Modifier.padding(start = 60.dp), .5.dp, c.outlineVariant)
-                            SettingsRowView(r, RoundedCornerShape(0.dp))
-                        }
+                Column(Modifier.animateContentSize(tween(320, easing = CubicBezierEasing(.22f, 1f, .36f, 1f)))) {
+                    Text(g.title, Modifier.padding(start = 2.dp, bottom = 5.dp), color = c.onSurfaceVariant, style = type(11, 16, medium = true))
+                    g.rows.forEachIndexed { i, r ->
+                        if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(c.outlineVariant.copy(alpha = .65f)))
+                        SettingsRowView(r, RoundedCornerShape(0.dp))
                     }
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(c.outlineVariant.copy(alpha = .65f)))
                 }
             }
         }
@@ -134,20 +137,20 @@ private fun SettingsRowView(r: SettingRow, shape: RoundedCornerShape) {
         else -> r.onClick
     }
     Row(
-        Modifier.fillMaxWidth().clip(shape).background(c.surfaceContainer).heightIn(min = 56.dp)
+        Modifier.fillMaxWidth().heightIn(min = 58.dp)
             .then(if (click != null) Modifier.clickable(role = if (r.switch != null) Role.Switch else Role.Button, onClick = click) else Modifier)
-            .padding(start = 14.dp, top = 8.dp, end = 12.dp, bottom = 8.dp),
+            .padding(start = 2.dp, top = 8.dp, end = 2.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        SettingLineIcon(r.icon, if (r.enabled) c.onSurfaceVariant else c.outline)
+        SettingLineIcon(r.icon, if (r.enabled) c.onSurface else c.outline)
         Column(Modifier.weight(1f).padding(start = 14.dp, end = 8.dp)) {
-            Text(r.title, color = if (r.enabled) c.onSurface else c.onSurfaceVariant, style = type(16, 22))
-            if (r.sub.isNotEmpty()) Text(r.sub, color = c.onSurfaceVariant, style = type(13, 18))
+            Text(r.title, color = if (r.enabled) c.onSurface else c.onSurfaceVariant, style = type(15, 21, medium = true))
+            if (r.sub.isNotEmpty()) Text(r.sub, color = c.onSurfaceVariant, style = type(11, 16))
         }
         when {
             r.switch != null -> GlassSwitch(r.switch, r.onSwitch, enabled = r.enabled)
-            r.button.isNotEmpty() -> FujiButton(r.button, r.onButton, kind = ButtonKind.Text, enabled = r.enabled)
-            r.onClick != null -> Icon(painterResource(R.drawable.ic_chevron_right), null, Modifier.size(22.dp), tint = c.onSurfaceVariant)
+            r.button.isNotEmpty() -> FujiButton(r.button, r.onButton, kind = ButtonKind.Text, enabled = r.enabled, height = 34.dp, compact = true)
+            r.onClick != null -> Icon(painterResource(R.drawable.ic_chevron_right), null, Modifier.size(16.dp), tint = c.onSurfaceVariant)
         }
     }
 }
@@ -164,72 +167,90 @@ fun PermissionsScreen(near: Boolean, notif: Boolean, onNear: () -> Unit, onNotif
     Column(Modifier.fillMaxSize()) {
         Column(
             Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
-                .padding(start = 20.dp, top = 72.dp, end = 20.dp),
+                .padding(start = 22.dp, top = 54.dp, end = 22.dp),
         ) {
-            Box(Modifier.padding(start = 4.dp)) { BigCircle(R.drawable.ic_camera, c.primaryContainer, c.onPrimaryContainer) }
+            Text(stringResource(R.string.perm_overline), color = c.error, style = type(11, 16, medium = true))
             Text(
-                stringResource(R.string.perm_title), Modifier.padding(start = 4.dp, top = 24.dp, end = 4.dp, bottom = 8.dp),
-                color = c.onSurface, style = type(28, 36, medium = true),
+                stringResource(R.string.perm_title), Modifier.padding(top = 6.dp, end = 4.dp),
+                color = c.onSurface, style = type(27, 36, medium = true),
             )
             Text(
                 stringResource(R.string.perm_body),
-                Modifier.padding(horizontal = 4.dp), color = c.onSurfaceVariant, style = type(16, 24),
+                Modifier.padding(top = 8.dp), color = c.onSurfaceVariant, style = type(13, 21),
             )
-            Column(Modifier.padding(top = 28.dp)) {
+            Row(
+                Modifier.padding(top = 22.dp).fillMaxWidth().padding(horizontal = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(painterResource(R.drawable.ic_camera), null, Modifier.size(22.dp), tint = c.onSurface)
+                Column(Modifier.padding(start = 13.dp)) {
+                    Text(stringResource(R.string.perm_card_title), color = c.onSurface, style = type(14, 20, medium = true))
+                    Text(stringResource(R.string.perm_card_sub), color = c.onSurfaceVariant, style = type(11, 17))
+                }
+            }
+            Column(Modifier.padding(top = 18.dp)) {
+                Box(Modifier.fillMaxWidth().height(1.dp).background(c.outlineVariant))
                 PermissionRow(
                     R.drawable.ic_bluetooth, stringResource(R.string.perm_near),
-                    stringResource(R.string.perm_near_sub),
-                    c.secondaryContainer, c.onSecondaryContainer, near, onNear, groupShape(0, 2),
+                    stringResource(R.string.perm_near_sub), near, onNear,
                 )
-                androidx.compose.material3.HorizontalDivider(Modifier.padding(start = 74.dp), .5.dp, c.outlineVariant)
+                Box(Modifier.fillMaxWidth().height(1.dp).background(c.outlineVariant))
                 PermissionRow(
                     R.drawable.ic_bell, stringResource(R.string.perm_notif), stringResource(R.string.perm_notif_sub),
-                    c.tertiaryContainer, c.onTertiaryContainer, notif, onNotif, groupShape(1, 2),
+                    notif, onNotif,
                 )
+                Box(Modifier.fillMaxWidth().height(1.dp).background(c.outlineVariant))
             }
             Text(
                 stringResource(R.string.perm_notif_note),
-                Modifier.padding(start = 8.dp, top = 14.dp, end = 8.dp), color = c.onSurfaceVariant, style = type(13, 18),
+                Modifier.padding(start = 2.dp, top = 12.dp), color = c.onSurfaceVariant, style = type(11, 17),
             )
         }
-        // stringResource(R.string.continue_) looks off until the nearby-devices permission is there, but still lets the user go on:
-        // the permission is asked again at the first "Connetti"
-        Box(Modifier.fillMaxWidth().padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 24.dp)) {
+        Column(
+            Modifier.fillMaxWidth().padding(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             FujiButton(
-                stringResource(R.string.continue_), onContinue, Modifier.fillMaxWidth(), kind = if (near) ButtonKind.Filled else ButtonKind.Tonal,
-                height = 56.dp, contentColor = if (near) null else c.onSurfaceVariant,
+                stringResource(R.string.continue_), onContinue, Modifier.fillMaxWidth(),
+                kind = ButtonKind.Filled, height = 52.dp,
             )
+            Box(Modifier.padding(top = 4.dp)) {
+                GlassTextButton(onClick = onContinue) { Text(stringResource(R.string.perm_skip), color = c.onSurfaceVariant) }
+            }
         }
     }
 }
 
 @Composable
 private fun PermissionRow(
-    icon: Int, title: String, sub: String, iconBg: Color, iconFg: Color, granted: Boolean, onAsk: () -> Unit, shape: RoundedCornerShape,
+    icon: Int, title: String, sub: String, granted: Boolean, onAsk: () -> Unit,
 ) {
     val c = MaterialTheme.colorScheme
     val description = stringResource(if (granted) R.string.perm_cd_granted else R.string.perm_cd_ask, title)
     Row(
-        Modifier.fillMaxWidth().clip(shape).background(c.surfaceContainer).padding(start = 16.dp, top = 14.dp, end = 14.dp, bottom = 14.dp),
+        Modifier.fillMaxWidth().padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(44.dp).clip(CircleShape).background(iconBg), contentAlignment = Alignment.Center) {
-            Icon(painterResource(icon), null, Modifier.size(22.dp), tint = iconFg)
-        }
+        Icon(painterResource(icon), null, Modifier.size(22.dp), tint = c.onSurface)
         Column(Modifier.weight(1f).padding(start = 14.dp, end = 8.dp)) {
-            Text(title, color = c.onSurface, style = type(16, 22, medium = true))
-            Text(sub, color = c.onSurfaceVariant, style = type(14, 20))
+            Text(title, color = c.onSurface, style = type(14, 20, medium = true))
+            Text(sub, color = c.onSurfaceVariant, style = type(11, 17))
         }
-        Box(
-            Modifier.height(48.dp)
-                .clickable(enabled = !granted, role = Role.Button, onClick = onAsk).padding(horizontal = 16.dp)
-                .semantics { contentDescription = description },
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                if (granted) stringResource(R.string.allowed) else stringResource(R.string.allow), color = if (granted) c.onSurfaceVariant else c.primary,
-                style = type(14, 20, medium = true),
-            )
+        if (granted) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(painterResource(R.drawable.ic_check), null, Modifier.size(14.dp), tint = c.onSurfaceVariant)
+                Text(stringResource(R.string.allowed), Modifier.padding(start = 4.dp), color = c.onSurfaceVariant, style = type(12, 17))
+            }
+        } else {
+            val shape = RoundedCornerShape(5.dp)
+            Box(
+                Modifier.height(32.dp).clip(shape).border(1.dp, c.outlineVariant, shape)
+                    .clickable(role = Role.Button, onClick = onAsk).padding(horizontal = 12.dp)
+                    .semantics { contentDescription = description },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(stringResource(R.string.allow), color = c.onSurface, style = type(12, 17, medium = true))
+            }
         }
     }
 }
@@ -253,18 +274,20 @@ fun BatteryScreen(onAllow: () -> Unit, onLater: () -> Unit) {
                 Modifier.padding(horizontal = 4.dp), color = c.onSurfaceVariant, style = type(16, 24),
             )
             Column(
-                Modifier.padding(top = 20.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(c.surfaceContainer)
-                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                Modifier.padding(top = 18.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                    .border(1.dp, c.outlineVariant, RoundedCornerShape(8.dp)).padding(horizontal = 12.dp, vertical = 4.dp),
             ) {
                 BatteryPoint(R.drawable.ic_check, stringResource(R.string.battery_p1), stringResource(R.string.battery_p1_sub))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(c.outlineVariant.copy(alpha = .65f)))
                 BatteryPoint(R.drawable.ic_clock, stringResource(R.string.battery_p2), stringResource(R.string.battery_p2_sub))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(c.outlineVariant.copy(alpha = .65f)))
                 BatteryPoint(R.drawable.ic_settings, stringResource(R.string.battery_p3), stringResource(R.string.battery_p3_sub))
             }
             Row(
-                Modifier.padding(top = 10.dp, bottom = 8.dp).fillMaxWidth().clip(RoundedCornerShape(24.dp))
-                    .background(c.surfaceContainerHighest).padding(horizontal = 18.dp, vertical = 14.dp),
+                Modifier.padding(top = 10.dp, bottom = 8.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                    .border(1.dp, c.outlineVariant, RoundedCornerShape(8.dp)).padding(horizontal = 14.dp, vertical = 11.dp),
             ) {
-                Icon(painterResource(R.drawable.ic_info), null, Modifier.padding(top = 1.dp).size(22.dp), tint = c.onSurfaceVariant)
+                Icon(painterResource(R.drawable.ic_info), null, Modifier.padding(top = 1.dp).size(18.dp), tint = c.onSurfaceVariant)
                 Text(
                     buildAnnotatedString {
                         append(stringResource(R.string.battery_oppo_before))
@@ -273,7 +296,7 @@ fun BatteryScreen(onAllow: () -> Unit, onLater: () -> Unit) {
                         }
                         append(".")
                     },
-                    Modifier.padding(start = 12.dp), color = c.onSurfaceVariant, style = type(14, 20),
+                    Modifier.padding(start = 10.dp), color = c.onSurfaceVariant, style = type(12, 19),
                 )
             }
         }
@@ -291,13 +314,11 @@ fun BatteryScreen(onAllow: () -> Unit, onLater: () -> Unit) {
 @Composable
 private fun BatteryPoint(icon: Int, title: String, sub: String) {
     val c = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().padding(vertical = 9.dp)) {
-        Box(Modifier.size(32.dp).clip(CircleShape).background(c.secondaryContainer), contentAlignment = Alignment.Center) {
-            Icon(painterResource(icon), null, Modifier.size(18.dp), tint = c.onSecondaryContainer)
-        }
-        Column(Modifier.padding(start = 14.dp)) {
-            Text(title, color = c.onSurface, style = type(15, 22, medium = true))
-            Text(sub, color = c.onSurfaceVariant, style = type(14, 20))
+    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(painterResource(icon), null, Modifier.size(18.dp), tint = c.onSurface)
+        Column(Modifier.padding(start = 12.dp)) {
+            Text(title, color = c.onSurface, style = type(13, 20, medium = true))
+            Text(sub, color = c.onSurfaceVariant, style = type(11, 17))
         }
     }
 }
@@ -316,19 +337,19 @@ fun EmptyGallery(cardEmpty: Boolean, count: Int, onShowAll: () -> Unit, onDiscon
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
     ) {
-        BigCircle(if (cardEmpty) R.drawable.ic_sd_card else R.drawable.ic_photos_done, c.primaryContainer, c.onPrimaryContainer, 128.dp)
+        BigCircle(if (cardEmpty) R.drawable.ic_sd_card else R.drawable.ic_photos_done, c.outlineVariant, c.onSurface, 72.dp)
         Text(
             if (cardEmpty) stringResource(R.string.empty_card) else stringResource(R.string.empty_nothing_new), Modifier.padding(top = 8.dp),
-            color = c.onSurface, textAlign = TextAlign.Center, style = type(24, 32, medium = true),
+            color = c.onSurface, textAlign = TextAlign.Center, style = type(20, 28, medium = true),
         )
         Text(
             if (cardEmpty) stringResource(R.string.empty_card_body)
             else pluralStringResource(R.plurals.empty_nothing_new_body, count, java.text.NumberFormat.getIntegerInstance().format(count)),
-            color = c.onSurfaceVariant, textAlign = TextAlign.Center, style = type(16, 24),
+            color = c.onSurfaceVariant, textAlign = TextAlign.Center, style = type(13, 21),
         )
         Column(Modifier.padding(top = 12.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (!cardEmpty) FujiButton(stringResource(R.string.show_all_photos), onShowAll, Modifier.fillMaxWidth(), kind = ButtonKind.Filled, height = 56.dp)
-            FujiButton(stringResource(R.string.disconnect_short), onDisconnect, Modifier.fillMaxWidth(), kind = ButtonKind.Text)
+            if (!cardEmpty) FujiButton(stringResource(R.string.show_all_photos), onShowAll, Modifier.fillMaxWidth(), kind = ButtonKind.Filled, height = 50.dp)
+            FujiButton(stringResource(R.string.disconnect_short), onDisconnect, Modifier.fillMaxWidth(), kind = ButtonKind.Text, height = 42.dp)
         }
     }
 }
@@ -348,17 +369,18 @@ fun LowStorageDialog(info: LowStorageInfo, onFirst: () -> Unit, onFree: () -> Un
         contentAlignment = Alignment.Center,
     ) {
         Column(
-            Modifier.padding(16.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(c.surfaceContainerHighest)
-                .clickable(enabled = false) {}.padding(start = 20.dp, top = 24.dp, end = 20.dp, bottom = 16.dp)
+            Modifier.padding(16.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.background)
+                .border(1.dp, c.outlineVariant, RoundedCornerShape(12.dp))
+                .clickable(enabled = false) {}.padding(start = 18.dp, top = 20.dp, end = 18.dp, bottom = 14.dp)
                 .semantics { contentDescription = lowTitle },
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            BigCircle(R.drawable.ic_phone, c.errorContainer, c.onErrorContainer, 56.dp)
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(stringResource(R.string.low_title), color = c.onSurface, style = type(22, 28, medium = true))
+            BigCircle(R.drawable.ic_phone, c.outlineVariant, c.onSurface, 44.dp)
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(stringResource(R.string.low_title), color = c.onSurface, style = type(19, 26, medium = true))
                 Text(
                     stringResource(R.string.low_body, info.need, info.free),
-                    color = c.onSurfaceVariant, style = type(14, 20),
+                    color = c.onSurfaceVariant, style = type(12, 19),
                 )
             }
             Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -381,13 +403,14 @@ fun LowStorageDialog(info: LowStorageInfo, onFirst: () -> Unit, onFree: () -> Un
 
 @Composable
 private fun DialogChoice(text: String, bg: Color, fg: Color, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(8.dp)
     Box(
-        Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(16.dp))
+        Modifier.fillMaxWidth().heightIn(min = 46.dp).clip(shape)
             .background(bg).clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 14.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, color = fg, textAlign = TextAlign.Center, style = type(15, 20, medium = true))
+        Text(text, color = fg, textAlign = TextAlign.Center, style = type(13, 19, medium = true))
     }
 }
 
@@ -398,29 +421,29 @@ private fun DialogChoice(text: String, bg: Color, fg: Color, onClick: () -> Unit
 fun VideoErrorPanel(what: String, why: String, onRetry: () -> Unit, onDownload: (() -> Unit)?) {
     val c = MaterialTheme.colorScheme
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(c.surfaceContainer)
-            .padding(start = 20.dp, top = 16.dp, end = 20.dp, bottom = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).border(1.dp, c.outlineVariant, RoundedCornerShape(8.dp))
+            .padding(start = 16.dp, top = 14.dp, end = 16.dp, bottom = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(9.dp),
     ) {
         Row {
-            Box(Modifier.size(44.dp).clip(CircleShape).background(c.tertiaryContainer), contentAlignment = Alignment.Center) {
-                Icon(painterResource(R.drawable.ic_play), null, Modifier.size(22.dp), tint = c.onTertiaryContainer)
+            Box(Modifier.size(34.dp).clip(CircleShape).border(1.dp, c.outlineVariant, CircleShape), contentAlignment = Alignment.Center) {
+                Icon(painterResource(R.drawable.ic_play), null, Modifier.size(17.dp), tint = c.onSurface)
             }
-            Column(Modifier.padding(start = 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(stringResource(R.string.video_title), color = c.onSurface, style = type(20, 26, medium = true))
-                Text(what, color = c.onSurfaceVariant, style = type(14, 20))
+            Column(Modifier.padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(stringResource(R.string.video_title), color = c.onSurface, style = type(16, 22, medium = true))
+                Text(what, color = c.onSurfaceVariant, style = type(12, 18))
             }
         }
-        Text(why, Modifier.padding(horizontal = 4.dp), color = c.onSurfaceVariant, style = type(14, 20))
-        Row(Modifier.padding(top = 4.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(why, Modifier.padding(horizontal = 2.dp), color = c.onSurfaceVariant, style = type(12, 18))
+        Row(Modifier.padding(top = 2.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             GroupButton(
-                stringResource(R.string.video_retry), container = c.secondaryContainer, content = c.onSecondaryContainer,
-                onClick = onRetry, modifier = Modifier.weight(1f), height = 56.dp, textSize = 14,
+                stringResource(R.string.video_retry), container = Color.Transparent, content = c.onSurface,
+                onClick = onRetry, modifier = Modifier.weight(1f).border(1.dp, c.outlineVariant, RoundedCornerShape(8.dp)), height = 46.dp, textSize = 13,
             )
             if (onDownload != null) {
                 GroupButton(
                     stringResource(R.string.video_download), container = c.primary, content = c.onPrimary,
-                    onClick = onDownload, modifier = Modifier.weight(1f), icon = R.drawable.ic_download, height = 56.dp, textSize = 14,
+                    onClick = onDownload, modifier = Modifier.weight(1f), icon = R.drawable.ic_download, height = 46.dp, textSize = 13,
                 )
             }
         }
@@ -464,18 +487,20 @@ fun SaveFolderScreen(onBack: () -> Unit) {
                 ),
                 groupShape(0, 1),
             )
-            Column {
+            Column(Modifier.animateContentSize(tween(320, easing = CubicBezierEasing(.22f, 1f, .36f, 1f)))) {
                 Text(
                     stringResource(if (split) R.string.folder_group_kind else R.string.folder_group_all),
-                    Modifier.padding(start = 4.dp, bottom = 4.dp), color = c.primary, style = type(14, 20, medium = true),
+                    Modifier.padding(start = 2.dp, bottom = 4.dp), color = c.onSurfaceVariant, style = type(11, 16, medium = true),
                 )
+                Box(Modifier.fillMaxWidth().height(1.dp).background(c.outlineVariant))
                 kinds.forEachIndexed { i, (kind, icon, title) ->
                     // keyed by kind and switch: turning the switch on may have just filled the three paths
-                    if (i > 0) androidx.compose.material3.HorizontalDivider(Modifier.padding(horizontal = 16.dp), .5.dp, c.outlineVariant)
+                    if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(c.outlineVariant.copy(alpha = .65f)))
                     key(kind, split) { PathCard(kind, icon, title, groupShape(i, kinds.size)) }
                 }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(c.outlineVariant))
             }
-            Text(stringResource(R.string.folder_note), Modifier.padding(horizontal = 4.dp), color = c.onSurfaceVariant, style = type(13, 18))
+            Text(stringResource(R.string.folder_note), Modifier.padding(horizontal = 2.dp), color = c.onSurfaceVariant, style = type(11, 17))
         }
     }
 }
@@ -492,23 +517,22 @@ private fun PathCard(kind: SaveFolder.Kind, icon: Int, title: String, shape: Rou
     val order = listOf(SaveFolder.PICTURES, SaveFolder.DCIM, SaveFolder.MOVIES, SaveFolder.DOWNLOAD)
     val bases = SaveFolder.bases(kind).sortedBy { order.indexOf(it) }
     Column(
-        Modifier.fillMaxWidth().clip(shape).background(c.surfaceContainer)
-            .padding(start = 14.dp, top = 12.dp, end = 14.dp, bottom = 14.dp),
+        Modifier.fillMaxWidth().padding(start = 2.dp, top = 12.dp, end = 2.dp, bottom = 14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(40.dp).clip(CircleShape).background(c.secondaryContainer), contentAlignment = Alignment.Center) {
-                Icon(painterResource(icon), null, Modifier.size(20.dp), tint = c.onSecondaryContainer)
+            Box(Modifier.size(34.dp).clip(RoundedCornerShape(6.dp)).border(1.dp, c.outlineVariant, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
+                Icon(painterResource(icon), null, Modifier.size(17.dp), tint = c.onSurface)
             }
-            Column(Modifier.weight(1f).padding(start = 14.dp)) {
-                Text(title, color = c.onSurface, style = type(16, 22))
-                Text(SaveFolder.Path(base, SaveFolder.clean(name)).toString(), color = c.onSurfaceVariant, style = type(13, 18))
+            Column(Modifier.weight(1f).padding(start = 11.dp)) {
+                Text(title, color = c.onSurface, style = type(14, 20, medium = true))
+                Text(SaveFolder.Path(base, SaveFolder.clean(name)).toString(), color = c.onSurfaceVariant, style = type(11, 17))
             }
         }
         Text(
-            stringResource(R.string.folder_base), Modifier.padding(start = 4.dp, top = 14.dp, bottom = 6.dp),
-            color = c.onSurfaceVariant, style = type(13, 18),
+            stringResource(R.string.folder_base), Modifier.padding(start = 2.dp, top = 12.dp, bottom = 6.dp),
+            color = c.onSurfaceVariant, style = type(11, 16),
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             bases.forEach { b ->
                 KindChip(b, base == b) {
                     base = b
@@ -516,17 +540,19 @@ private fun PathCard(kind: SaveFolder.Kind, icon: Int, title: String, shape: Rou
                 }
             }
         }
-        OutlinedTextField(
-            value = name, onValueChange = {
+        Text(
+            stringResource(R.string.folder_name), Modifier.padding(start = 2.dp, top = 12.dp, bottom = 5.dp),
+            color = c.onSurfaceVariant, style = type(11, 16),
+        )
+        FujiField(
+            value = name,
+            onValueChange = {
                 name = it
                 save()
             },
-            modifier = Modifier.fillMaxWidth().padding(top = 12.dp).glass(RoundedCornerShape(16.dp), Glass.Inset),
-            label = { Text(stringResource(R.string.folder_name)) },
-            singleLine = true,
-            shape = RoundedCornerShape(16.dp),
-            textStyle = type(16, 24),
-            colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = c.outline),
+            hint = stringResource(R.string.folder_name),
+            enabled = true,
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 }

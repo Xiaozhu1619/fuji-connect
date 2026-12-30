@@ -1,28 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="md_background">#030408</color>
-    <color name="md_surface_lowest">#010205</color>
-    <color name="md_surface_low">#090C12</color>
-    <color name="md_surface_container">#10141C</color>
-    <color name="md_surface_high">#171D28</color>
-    <color name="md_surface_highest">#202735</color>
-    <color name="md_on_surface">#EEF2FA</color>
-    <color name="md_on_surface_variant">#B0BBD0</color>
-    <color name="md_outline">#8596AC</color>
-    <color name="md_outline_variant">#37445A</color>
-    <color name="md_primary">#A9C7FF</color>
-    <color name="md_on_primary">#0A2958</color>
-    <color name="md_primary_container">#233F70</color>
-    <color name="md_on_primary_container">#DDE9FF</color>
-    <color name="md_secondary_container">#222B3B</color>
-    <color name="md_on_secondary_container">#E1E7F2</color>
-    <color name="md_tertiary_container">#433C31</color>
-    <color name="md_on_tertiary_container">#FFE4BD</color>
-    <color name="md_error">#FFA9AE</color>
-    <color name="md_error_container">#512633</color>
-    <color name="md_on_error_container">#FFD9DD</color>
-    <color name="log_camera">#35C273</color>
-    <color name="log_wifi">#E2AA65</color>
-    <color name="log_app">#959EAC</color>
+    <!-- Optical Minimal / dark: deep ink, warm off-white text, restrained red. -->
+    <color name="md_background">#0C0C0D</color>
+    <color name="md_surface_lowest">#080808</color>
+    <color name="md_surface_low">#111111</color>
+    <color name="md_surface_container">#161616</color>
+    <color name="md_surface_high">#1C1C1C</color>
+    <color name="md_surface_highest">#262523</color>
+    <color name="md_on_surface">#F2EFE8</color>
+    <color name="md_on_surface_variant">#A6A096</color>
+    <color name="md_outline">#7A756B</color>
+    <color name="md_outline_variant">#34322E</color>
+    <color name="md_primary">#F2EFE8</color>
+    <color name="md_on_primary">#111110</color>
+    <color name="md_primary_container">#2A2825</color>
+    <color name="md_on_primary_container">#F2EFE8</color>
+    <color name="md_secondary_container">#201F1D</color>
+    <color name="md_on_secondary_container">#F2EFE8</color>
+    <color name="md_tertiary_container">#3A1F20</color>
+    <color name="md_on_tertiary_container">#FFD9D9</color>
+    <color name="md_error">#FF5B5B</color>
+    <color name="md_error_container">#3A1F20</color>
+    <color name="md_on_error_container">#FFD9D9</color>
+    <color name="log_camera">#F2EFE8</color>
+    <color name="log_wifi">#A6A096</color>
+    <color name="log_app">#777269</color>
+    <color name="optical_accent">#FF5B5B</color>
+    <color name="optical_line">#1FF2EFE8</color>
+    <color name="optical_line_strong">#3DF2EFE8</color>
 </resources>
-

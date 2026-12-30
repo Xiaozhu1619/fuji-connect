@@ -149,20 +149,20 @@ fun LogScreen(onBack: () -> Unit, onCopy: (String) -> Unit, onShare: () -> Unit,
 
     Column(Modifier.fillMaxSize()) {
         // top bar: back, title, the bin
-        Row(Modifier.fillMaxWidth().height(64.dp).padding(start = 4.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 6.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             GlassIconButton(onClick = onBack) {
-                Icon(painterResource(R.drawable.ic_back), contentDescription = stringResource(R.string.back), tint = c.onSurface)
+                Icon(painterResource(R.drawable.ic_back), contentDescription = stringResource(R.string.back), Modifier.size(22.dp), tint = c.onSurface)
             }
-            Text(stringResource(R.string.cd_log), Modifier.weight(1f).padding(start = 4.dp), color = c.onSurface, style = type(22, 28), maxLines = 1)
+            Text(stringResource(R.string.cd_log), Modifier.weight(1f).padding(start = 2.dp), color = c.onSurface, style = type(20, 28, medium = true), maxLines = 1)
             GlassIconButton(onClick = onClear) {
-                Icon(painterResource(R.drawable.ic_delete), contentDescription = stringResource(R.string.log_clear), tint = c.onSurfaceVariant)
+                Icon(painterResource(R.drawable.ic_delete), contentDescription = stringResource(R.string.log_clear), Modifier.size(19.dp), tint = c.onSurfaceVariant)
             }
         }
 
         // what to show
         Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 18.dp, end = 18.dp, bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             for (f in LogFilter.entries) {
                 val on = f == filter
@@ -179,24 +179,24 @@ fun LogScreen(onBack: () -> Unit, onCopy: (String) -> Unit, onShare: () -> Unit,
         }
 
         // the lines
-        Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(28.dp)).background(c.surfaceContainer)) {
+        Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 18.dp)) {
             if (loaded && shown.isEmpty()) {
                 Text(
                     if (filter == LogFilter.ALL) stringResource(R.string.log_empty)
                     else stringResource(R.string.log_empty_filter, stringResource(filter.label)),
                     Modifier.align(Alignment.Center).padding(32.dp), color = c.onSurfaceVariant, textAlign = TextAlign.Center,
-                    style = type(14, 20),
+                    style = type(12, 19),
                 )
             }
             LazyColumn(
                 Modifier.fillMaxSize(), state = list,
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(9.dp),
             ) {
                 items(shown) { item ->
                     when (item) {
                         is LogItem.Day -> Text(
-                            item.label, Modifier.padding(top = 4.dp), color = c.primary, style = type(14, 20, medium = true),
+                            item.label, Modifier.padding(top = 4.dp), color = c.onSurfaceVariant, style = type(11, 16, medium = true),
                         )
                         is LogItem.Line -> LogLine(item.row, timeFmt.format(Date(item.row.ts)))
                     }
@@ -205,9 +205,9 @@ fun LogScreen(onBack: () -> Unit, onCopy: (String) -> Unit, onShare: () -> Unit,
         }
 
         // copy what is shown, share everything
-        Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth().padding(start = 18.dp, top = 10.dp, end = 18.dp, bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             FujiButton(
-                stringResource(R.string.copy), kind = ButtonKind.Tonal, height = 52.dp,
+                stringResource(R.string.copy), kind = ButtonKind.Outlined, height = 46.dp,
                 onClick = {
                     scope.launch {
                         val all = withContext(Dispatchers.IO) { DebugLog.rows(filter.kind, filter.errors, COPIED) }
@@ -217,7 +217,7 @@ fun LogScreen(onBack: () -> Unit, onCopy: (String) -> Unit, onShare: () -> Unit,
                 modifier = Modifier.weight(1f), enabled = rows.isNotEmpty(), icon = R.drawable.ic_copy,
             )
             FujiButton(
-                stringResource(R.string.share), kind = ButtonKind.Filled, height = 52.dp, onClick = onShare,
+                stringResource(R.string.share), kind = ButtonKind.Filled, height = 46.dp, onClick = onShare,
                 modifier = Modifier.weight(1f), icon = R.drawable.ic_share,
             )
         }
@@ -228,19 +228,15 @@ fun LogScreen(onBack: () -> Unit, onCopy: (String) -> Unit, onShare: () -> Unit,
 @Composable
 private fun LogLine(row: LogRow, time: String) {
     val c = MaterialTheme.colorScheme
-    val bar = if (row.error) c.error else colorResource(
-        when (row.kind) {
-            LogKind.CAMERA -> R.color.log_camera
-            LogKind.WIFI -> R.color.log_wifi
-            LogKind.APP -> R.color.log_app
-        },
-    )
     Row(
-        Modifier.fillMaxWidth().drawBehind {
-            drawRoundRect(bar, size = Size(4.dp.toPx(), size.height), cornerRadius = CornerRadius(2.dp.toPx()))
-        }.padding(start = 16.dp),
+        Modifier.fillMaxWidth().then(
+            if (row.error) Modifier.drawBehind {
+                drawRoundRect(c.error, size = Size(2.dp.toPx(), size.height), cornerRadius = CornerRadius(1.dp.toPx()))
+            }.padding(start = 10.dp) else Modifier
+        ),
+        verticalAlignment = Alignment.Top,
     ) {
-        Text(time, Modifier.width(88.dp), color = c.onSurfaceVariant, style = type(12, 18))
+        Text(time, Modifier.width(78.dp), color = c.onSurfaceVariant, style = type(10, 15).copy(fontFeatureSettings = "tnum"))
         Text(
             row.message, Modifier.weight(1f),
             color = when {
@@ -248,7 +244,7 @@ private fun LogLine(row: LogRow, time: String) {
                 row.sub -> c.onSurfaceVariant
                 else -> c.onSurface
             },
-            style = type(13, 18),
+            style = type(12, 17),
         )
     }
 }

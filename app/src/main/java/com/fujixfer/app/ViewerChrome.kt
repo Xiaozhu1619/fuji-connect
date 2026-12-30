@@ -64,46 +64,57 @@ data class ViewerTopUi(
 
 @Composable
 internal fun PhotoMark(chosen: Boolean, modifier: Modifier, small: Boolean = true) {
-    // Only selection has a circular badge. The saved glyph sits directly on the image.
-    Icon(painterResource(if (chosen) R.drawable.ic_check else R.drawable.sky_saved),
-        stringResource(if (chosen) R.string.cd_selected_tap else R.string.already_downloaded),
-        modifier.size(if (small) 19.dp else 26.dp)
-            .then(if (chosen) Modifier.background(Color(0xFF2267DB), CircleShape)
-                .border(if (small) 1.25.dp else 1.75.dp, Color.White, CircleShape) else Modifier)
-            .padding(if (small) 3.dp else 4.dp),
-        tint = Color.White)
+    // Selection is a crisp white square; "already on phone" is just a small white check.
+    if (chosen) {
+        Box(
+            modifier.size(if (small) 18.dp else 20.dp).clip(RoundedCornerShape(2.dp)).background(Color.White),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(painterResource(R.drawable.ic_check), stringResource(R.string.cd_selected_tap),
+                Modifier.size(if (small) 12.dp else 14.dp), tint = Color(0xFF111110))
+        }
+    } else {
+        Icon(painterResource(R.drawable.ic_downloaded), stringResource(R.string.already_downloaded),
+            modifier.size(if (small) 14.dp else 16.dp), tint = Color.White)
+    }
 }
 
 @Composable
 fun ViewerBar(ui: ViewerTopUi, hdProgress: Int, onBack: () -> Unit, onHd: () -> Unit, onSelect: () -> Unit, onInfo: () -> Unit) {
     val originalCd = stringResource(R.string.cd_original)
     val detailsCd = stringResource(R.string.details)
+    val selectCd = stringResource(if (ui.selected) R.string.cd_selected_tap else R.string.cd_select_download)
+    val box = RoundedCornerShape(5.dp)
     Row(
-        Modifier.fillMaxWidth().height(72.dp).background(Color(0x73000000)).padding(start = 4.dp, end = 12.dp),
+        Modifier.fillMaxWidth().height(60.dp).background(Color(0x66000000)).padding(start = 4.dp, end = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         GlassIconButton(onClick = onBack) {
-            Icon(painterResource(R.drawable.ic_back), contentDescription = stringResource(R.string.back), tint = Color.White)
+            Icon(painterResource(R.drawable.ic_back), contentDescription = stringResource(R.string.back), Modifier.size(22.dp), tint = Color.White)
         }
-        Column(Modifier.weight(1f).padding(start = 4.dp)) {
-            Text(ui.name, color = Color.White, style = type(18, 24, medium = true), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(ui.note, color = Color(0xFFC9CDC9), style = type(14, 20), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f).padding(start = 2.dp)) {
+            Text(ui.name, color = Color.White, style = type(16, 22, medium = true), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(ui.note, color = Color(0xFFB9B4AA), style = type(11, 16), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (ui.hd || ui.hdLoading) {
-            Box(Modifier.size(48.dp).padding(4.dp).clip(CircleShape).background(Color(0x66000000))
+            Box(Modifier.padding(end = 2.dp).size(38.dp)
                 .clickable(enabled = ui.hd, role = Role.Button, onClick = onHd)
                 .semantics { contentDescription = originalCd }, contentAlignment = Alignment.Center) {
-                if (ui.hdLoading) LightRing(Modifier.size(34.dp), hdProgress.takeIf { it > 0 }?.div(1000f), light = false)
-                Text("HD", color = Color.White, style = type(if (ui.hdLoading) 11 else 14, 18, medium = true))
+                if (ui.hdLoading) LightRing(Modifier.size(30.dp), hdProgress.takeIf { it > 0 }?.div(1000f), light = false)
+                else Text("HD", color = Color.White, style = type(11, 14, medium = true))
             }
         }
-        GlassIconButton(onSelect, active = ui.selected) {
-            Icon(painterResource(R.drawable.sky_select),
-                stringResource(if (ui.selected) R.string.cd_selected_tap else R.string.cd_select_download),
-                Modifier.size(22.dp), tint = if (ui.selected) androidx.compose.material3.MaterialTheme.colorScheme.onPrimary else Color.White)
+        Box(Modifier.size(38.dp)
+            .clickable(role = Role.Button, onClick = onSelect)
+            .semantics { contentDescription = selectCd },
+            contentAlignment = Alignment.Center) {
+            Icon(painterResource(if (ui.selected) R.drawable.ic_check else R.drawable.ic_select_all),
+                null, Modifier.size(19.dp), tint = Color.White)
         }
-        GlassIconButton(onInfo) {
-            Icon(painterResource(R.drawable.sky_info), detailsCd, Modifier.size(22.dp), tint = Color.White)
+        Box(Modifier.size(38.dp)
+            .clickable(role = Role.Button, onClick = onInfo)
+            .semantics { contentDescription = detailsCd }, contentAlignment = Alignment.Center) {
+            Icon(painterResource(R.drawable.ic_info), null, Modifier.size(19.dp), tint = Color.White)
         }
     }
 }
@@ -130,18 +141,18 @@ fun ViewerLoading(ui: ViewerLoadUi) {
     val c = MaterialTheme.colorScheme
     val bar = ui.progressVisible || ui.status == stringResource(R.string.vw_preparing) ||
         ui.status == stringResource(R.string.vw_opening)
-    val shape = if (bar || ui.bytes.isNotEmpty()) RoundedCornerShape(20.dp) else RoundedCornerShape(50)
+    val shape = RoundedCornerShape(8.dp)
     Column(
         Modifier.widthIn(min = if (bar) 220.dp else 0.dp, max = 360.dp).clip(shape).background(Color(0xB3000000))
-            .padding(horizontal = 18.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(ui.status, color = Color.White, textAlign = TextAlign.Center, style = type(14, 20, medium = true))
+        Text(ui.status, color = Color.White, textAlign = TextAlign.Center, style = type(13, 19, medium = true))
         if (bar) {
-            LightRing(Modifier.padding(top = 8.dp).size(28.dp), ui.progress.takeIf { bar && ui.progressVisible && it > 0 }?.div(1000f), light = false)
+            LightRing(Modifier.padding(top = 8.dp).size(26.dp), ui.progress.takeIf { bar && ui.progressVisible && it > 0 }?.div(1000f), light = false)
         }
         if (ui.bytes.isNotEmpty()) {
-            Text(ui.bytes, Modifier.padding(top = 6.dp), color = Color(0xB3FFFFFF), style = type(12, 16))
+            Text(ui.bytes, Modifier.padding(top = 6.dp), color = Color(0xFFB9B4AA), style = type(11, 15))
         }
     }
 }

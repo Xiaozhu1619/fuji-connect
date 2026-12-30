@@ -74,37 +74,36 @@ fun DownloadDoneScreen(ui: DoneUi, a: DoneActions) {
     val c = MaterialTheme.colorScheme
     NightSky(amount = 1f)
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().height(64.dp).padding(start = 4.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 6.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             GlassIconButton(onClick = a.onBack) {
                 Icon(painterResource(R.drawable.ic_back), stringResource(R.string.back_to_gallery), tint = c.onSurface)
             }
-            Text(stringResource(R.string.download_title), Modifier.padding(start = 4.dp), color = c.onSurface, style = type(22, 28))
+            Text(stringResource(R.string.download_title), Modifier.padding(start = 2.dp), color = c.onSurface, style = type(20, 28, medium = true))
         }
 
         if (ui.dropped) {
             DroppedPart(ui, a)
         } else {
-            // summary
-            Row(
-                Modifier.padding(start = 16.dp, top = 4.dp, end = 16.dp).fillMaxWidth()
-                    .glass(RoundedCornerShape(28.dp), Glass.Soft).padding(horizontal = 20.dp, vertical = 18.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            // summary: a quiet hairline check, the count and the total
+            Column(
+                Modifier.padding(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 8.dp).fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Box(Modifier.size(56.dp).clip(CircleShape).background(c.primary), contentAlignment = Alignment.Center) {
-                    Icon(painterResource(R.drawable.ic_check), null, Modifier.size(28.dp), tint = c.onPrimary)
+                Box(Modifier.size(58.dp).clip(CircleShape).border(1.dp, c.outlineVariant, CircleShape), contentAlignment = Alignment.Center) {
+                    Icon(painterResource(R.drawable.ic_check), null, Modifier.size(24.dp), tint = c.onSurface)
                 }
-                Column(Modifier.padding(start = 16.dp)) {
+                Text(
+                    pluralStringResource(R.plurals.done_on_phone, ui.saved.size, ui.saved.size),
+                    Modifier.padding(top = 12.dp),
+                    color = c.onSurface, style = type(20, 28, medium = true), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+                Text(ui.summary, Modifier.padding(top = 4.dp), color = c.onSurfaceVariant, style = type(12, 18),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                if (ui.failed > 0) {
                     Text(
-                        pluralStringResource(R.plurals.done_on_phone, ui.saved.size, ui.saved.size),
-                        color = c.onPrimaryContainer, style = type(28, 36, medium = true),
+                        pluralStringResource(R.plurals.done_failed, ui.failed, ui.failed),
+                        Modifier.padding(top = 4.dp), color = c.error, style = type(12, 18, medium = true),
                     )
-                    Text(ui.summary, color = c.onPrimaryContainer, style = type(14, 20))
-                    if (ui.failed > 0) {
-                        Text(
-                            pluralStringResource(R.plurals.done_failed, ui.failed, ui.failed),
-                            color = c.onPrimaryContainer, style = type(14, 20, medium = true),
-                        )
-                    }
                 }
             }
         }
@@ -113,28 +112,29 @@ fun DownloadDoneScreen(ui: DoneUi, a: DoneActions) {
 
         // list header
         Row(
-            Modifier.fillMaxWidth().height(48.dp).padding(start = 20.dp, end = 8.dp, top = 4.dp),
+            Modifier.fillMaxWidth().height(44.dp).padding(start = 18.dp, end = 18.dp, top = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 stringResource(R.string.files_header),
-                Modifier.weight(1f), color = c.onSurface, style = type(16, 24, medium = true),
+                Modifier.weight(1f), color = c.onSurface, style = type(14, 20, medium = true),
             )
-                Text(
-                    if (ui.dropped) stringResource(R.string.n_of_m, ui.saved.size, ui.batchSize) else stringResource(R.string.n_completed, ui.saved.size),
-                    Modifier.padding(end = 12.dp), color = c.onSurfaceVariant, style = type(13, 18, medium = true),
-                )
+            Text(
+                if (ui.dropped) stringResource(R.string.n_of_m, ui.saved.size, ui.batchSize) else stringResource(R.string.n_completed, ui.saved.size),
+                color = c.onSurfaceVariant, style = type(11, 16),
+            )
         }
 
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 12.dp)) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 18.dp)) {
             items(ui.saved, key = { it.handle }) { info ->
                 DoneRow(info, a.size(info), ui.thumbVersion)
+                Box(Modifier.fillMaxWidth().height(1.dp).background(c.outlineVariant.copy(alpha = .65f)))
             }
         }
 
-        Column(Modifier.fillMaxWidth().padding(start = 16.dp, top = 10.dp, end = 16.dp, bottom = 16.dp)) {
+        Column(Modifier.fillMaxWidth().padding(start = 18.dp, top = 10.dp, end = 18.dp, bottom = 16.dp)) {
             if (!ui.dropped) {
-                FujiButton(stringResource(R.string.back_to_gallery), a.onBack, Modifier.fillMaxWidth(), kind = ButtonKind.Filled)
+                FujiButton(stringResource(R.string.back_to_gallery), a.onBack, Modifier.fillMaxWidth(), kind = ButtonKind.Filled, height = 50.dp)
             }
         }
     }
@@ -159,20 +159,21 @@ private fun FrameProgressCard(run: FrameRun, keepAwake: Boolean) {
         state.failed > 0 -> stringResource(R.string.frame_errors, state.failed)
         else -> null
     }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
-        .glass(RoundedCornerShape(24.dp), Glass.Soft).padding(horizontal = 20.dp, vertical = 14.dp),
+    Row(Modifier.padding(horizontal = 18.dp, vertical = 8.dp).fillMaxWidth()
+        .clip(RoundedCornerShape(6.dp)).border(1.dp, c.outlineVariant, RoundedCornerShape(6.dp))
+        .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(46.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
             if (!state.finished) LightRing(Modifier.fillMaxSize(),
                 if (state.processed == 0) null else state.processed.toFloat() / run.total)
-            Icon(painterResource(R.drawable.ic_frame), null, Modifier.size(23.dp), tint = c.primary)
+            else Icon(painterResource(R.drawable.ic_frame), null, Modifier.size(20.dp), tint = c.onSurface)
         }
-        Column(Modifier.weight(1f).padding(start = 16.dp)) {
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
             Text(if (state.finished) stringResource(R.string.frame_completed, state.saved, run.total)
                 else stringResource(R.string.frame_progress, state.processed, run.total),
-                color = c.onSurface, style = type(17, 24, medium = true))
+                color = c.onSurface, style = type(14, 20, medium = true))
             if (detail != null) Text(detail, color = if (state.finished) c.error else c.onSurfaceVariant,
-                style = type(13, 19))
+                style = type(11, 17))
         }
     }
 }
@@ -235,12 +236,12 @@ fun KeepAwakeRow(on: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = 
     val c = MaterialTheme.colorScheme
     Row(
         modifier.fillMaxWidth()
-            .clickable(role = Role.Switch) { onChange(!on) }.padding(horizontal = 16.dp, vertical = 12.dp),
+            .clickable(role = Role.Switch) { onChange(!on) }.padding(horizontal = 18.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(stringResource(R.string.keep_awake), color = c.onSurface, style = type(16, 22))
-            Text(stringResource(R.string.keep_awake_sub), color = c.onSurfaceVariant, style = type(13, 18))
+        Column(Modifier.weight(1f).padding(end = 10.dp)) {
+            Text(stringResource(R.string.keep_awake), color = c.onSurface, style = type(14, 20))
+            Text(stringResource(R.string.keep_awake_sub), color = c.onSurfaceVariant, style = type(11, 16))
         }
         GlassSwitch(on, onChange)
     }
@@ -258,23 +259,20 @@ private fun Bullet(icon: Int, text: String) {
 @Composable
 private fun DoneRow(info: ObjectInfo, size: String, thumbVersion: Int) {
     val c = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(12.dp)
     Row(
-        Modifier.fillMaxWidth().height(64.dp).clip(shape)
-            .padding(horizontal = 8.dp),
+        Modifier.fillMaxWidth().height(56.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(c.surfaceContainerHigh), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(42.dp).clip(RoundedCornerShape(2.dp)).background(c.surfaceContainerHigh), contentAlignment = Alignment.Center) {
             val bmp = remember(info.handle, thumbVersion) { Thumbs.get(info)?.thumbnailPainter() }
             if (bmp != null) androidx.compose.foundation.Image(bmp, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            else Icon(painterResource(R.drawable.ic_photos), null, Modifier.size(22.dp), tint = c.onSurfaceVariant)
+            else Icon(painterResource(R.drawable.ic_photos), null, Modifier.size(20.dp), tint = c.onSurfaceVariant)
         }
-        Column(Modifier.weight(1f).padding(start = 14.dp)) {
-            Text(info.filename, color = c.onSurface, style = type(16, 22), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(size, color = c.onSurfaceVariant, style = type(14, 20))
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text(info.filename, color = c.onSurface, style = type(14, 20), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(size, color = c.onSurfaceVariant, style = type(11, 16))
         }
-            Box(Modifier.size(32.dp).clip(CircleShape).background(c.primary), contentAlignment = Alignment.Center) {
-                Icon(painterResource(R.drawable.ic_check), contentDescription = stringResource(R.string.details_on_phone), Modifier.size(16.dp), tint = c.onPrimary)
-            }
+        Icon(painterResource(R.drawable.ic_downloaded), contentDescription = stringResource(R.string.details_on_phone),
+            Modifier.size(18.dp), tint = c.onSurface)
     }
 }

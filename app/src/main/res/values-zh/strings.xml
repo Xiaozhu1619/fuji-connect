@@ -81,6 +81,8 @@
     <string name="manual_close">收起手动连接</string>
     <string name="manual_connect">不使用蓝牙连接</string>
     <string name="manual_connection">手动 Wi‑Fi 连接</string>
+    <string name="manual_overline">手动连接</string>
+    <string name="manual_page_title">连接相机 Wi‑Fi</string>
     <string name="manual_hint">适用于从相机菜单手动开启 Wi‑Fi 的情况。</string>
     <string name="manual_pass">网络密码（可留空）</string>
     <string name="manual_ssid">网络名称（已连接时可留空）</string>
@@ -94,6 +96,10 @@
     <string name="perm_notif_note">通知为可选权限；关闭后后台下载不会显示通知。</string>
     <string name="perm_notif_sub">显示熄屏后仍在进行的下载。</string>
     <string name="perm_title">连接相机之前</string>
+    <string name="perm_overline">首次设置</string>
+    <string name="perm_card_title">只保留必要权限</string>
+    <string name="perm_card_sub">附近设备用于查找并连接相机 Wi‑Fi。</string>
+    <string name="perm_skip">暂不设置</string>
     <string name="sel_hold">长按照片进入多选</string>
     <string name="sel_none">未选择照片</string>
     <string name="select_all">全选</string>
@@ -202,6 +208,8 @@
     <string name="details_on_phone">已在手机上</string>
     <string name="details_size">大小</string>
     <string name="details_taken">拍摄时间</string>
+    <string name="details_dims">尺寸</string>
+    <string name="details_slot">所在卡槽</string>
     <string name="dim_hint">已调至最低亮度以省电\n点按返回</string>
     <string name="dim_keep">下载时保持屏幕常亮</string>
     <string name="disc_again">再次查看照片需要重新连接</string>
@@ -428,6 +436,10 @@
     <string name="stay_connected">保持连接</string>
     <string name="the_camera">相机</string>
     <string name="things_that_help">建议尝试</string>
+    <string name="error_screen_title">连接失败</string>
+    <string name="error_solutions">可能的解决方案</string>
+    <string name="error_solutions_n">%1$d 条建议 · 点击展开</string>
+    <string name="error_solutions_open_n">%1$d 条建议 · 点击收起</string>
     <string name="tile_phone">手机</string>
     <string name="tile_queue">加入队列</string>
     <string name="tip_apps">关闭 XApp 等使用相机的应用</string>

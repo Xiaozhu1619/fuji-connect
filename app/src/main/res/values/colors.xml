@@ -1,26 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="md_background">#F7F6F3</color>
-    <color name="md_surface_lowest">#FFFFFF</color>
-    <color name="md_surface_low">#EFEFF1</color>
-    <color name="md_surface_container">#FFFFFF</color>
-    <color name="md_surface_high">#EDEFF3</color>
-    <color name="md_surface_highest">#E2E5EB</color>
-    <color name="md_on_surface">#202530</color>
-    <color name="md_on_surface_variant">#545D6D</color>
-    <color name="md_outline">#77808F</color>
-    <color name="md_outline_variant">#D8DCE4</color>
-    <color name="md_primary">#2559BB</color>
-    <color name="md_on_primary">#FFFFFF</color>
-    <color name="md_primary_container">#DEE9FF</color>
-    <color name="md_on_primary_container">#163D85</color>
-    <color name="md_secondary_container">#E8EAF0</color>
-    <color name="md_on_secondary_container">#2E3646</color>
-    <color name="md_tertiary_container">#F7E7CA</color>
-    <color name="md_on_tertiary_container">#563B0B</color>
-    <color name="md_error">#AE2836</color>
-    <color name="md_error_container">#FFE3E4</color>
-    <color name="md_on_error_container">#7B1623</color>
+    <!-- Optical Minimal / 光学留白: warm paper, ink black, hairlines, one Fuji red accent. -->
+    <color name="md_background">#FAF8F3</color>
+    <color name="md_surface_lowest">#FFFDF8</color>
+    <color name="md_surface_low">#F4F1EA</color>
+    <color name="md_surface_container">#FAF8F3</color>
+    <color name="md_surface_high">#F1EDE4</color>
+    <color name="md_surface_highest">#E7E2D8</color>
+    <color name="md_on_surface">#111110</color>
+    <color name="md_on_surface_variant">#716D64</color>
+    <color name="md_outline">#9A9489</color>
+    <color name="md_outline_variant">#DCD6CB</color>
+    <color name="md_primary">#111110</color>
+    <color name="md_on_primary">#FAF8F3</color>
+    <color name="md_primary_container">#E7E2D8</color>
+    <color name="md_on_primary_container">#111110</color>
+    <color name="md_secondary_container">#EFEAE0</color>
+    <color name="md_on_secondary_container">#111110</color>
+    <color name="md_tertiary_container">#F7E5E5</color>
+    <color name="md_on_tertiary_container">#8E1016</color>
+    <color name="md_error">#D71920</color>
+    <color name="md_error_container">#FBEDED</color>
+    <color name="md_on_error_container">#8E1016</color>
     <!-- names used before the redesign -->
     <color name="background">@color/md_background</color>
     <color name="card">@color/md_surface_container</color>
@@ -37,9 +38,11 @@
     <color name="chip">@color/md_surface_highest</color>
     <color name="primary_pressed">@color/md_primary</color>
     <color name="scrim">#99000000</color>
-    <!-- bar colours of the "Registro tecnico" lines, one per kind (errors use md_error) -->
-    <color name="log_camera">#109964</color>
-    <color name="log_wifi">#AB6A26</color>
-    <color name="log_app">#697482</color>
+    <!-- bar colours of the technical log lines (errors use md_error) -->
+    <color name="log_camera">#111110</color>
+    <color name="log_wifi">#716D64</color>
+    <color name="log_app">#A09A90</color>
+    <color name="optical_accent">#D71920</color>
+    <color name="optical_line">#1C111110</color>
+    <color name="optical_line_strong">#38111110</color>
 </resources>
-

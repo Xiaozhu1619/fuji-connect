@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -97,35 +98,33 @@ fun DownloadScreen(
     Column(Modifier.fillMaxSize()) {
         // top bar
         Row(
-            Modifier.fillMaxWidth().height(64.dp).padding(start = 4.dp, end = 16.dp),
+            Modifier.fillMaxWidth().height(56.dp).padding(start = 6.dp, end = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             GlassIconButton(onClick = onBack) {
                 Icon(painterResource(R.drawable.ic_back), contentDescription = stringResource(R.string.back_to_gallery), tint = c.onSurface)
             }
-            Text(stringResource(R.string.download_title), Modifier.padding(start = 4.dp), color = c.onSurface, style = type(22, 28))
+            Text(stringResource(R.string.download_title), Modifier.padding(start = 2.dp), color = c.onSurface, style = type(20, 28, medium = true))
         }
 
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth()
-            .glass(RoundedCornerShape(30.dp), Glass.Clear)
-            .padding(horizontal = 16.dp, vertical = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(horizontal = 18.dp, vertical = 6.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             val fraction = ui.progress.coerceIn(0, 1000) / 1000f
-            Box(Modifier.size(120.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(118.dp), contentAlignment = Alignment.Center) {
                 LightRing(Modifier.fillMaxSize(), fraction)
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(stringResource(R.string.batch_progress_label), color = c.onSurfaceVariant, style = type(12, 17))
-                    Text("${ui.progress / 10}%", color = c.onSurface, style = type(27, 34, medium = true))
-                    Text(ui.title, color = c.onSurfaceVariant, style = type(12, 17), maxLines = 1)
+                    Text(stringResource(R.string.batch_progress_label), color = c.onSurfaceVariant, style = type(10, 15))
+                    Text("${ui.progress / 10}%", color = c.onSurface, style = type(26, 32, medium = true))
+                    Text(ui.title, color = c.onSurfaceVariant, style = type(10, 14), maxLines = 1)
                 }
             }
-            Column(Modifier.weight(1f).padding(start = 16.dp)) {
-                Text(stringResource(R.string.sky_time), color = c.onSurfaceVariant, style = type(13, 18))
-                Text(ui.eta, Modifier.padding(top = 2.dp), color = c.onSurface, style = type(20, 27, medium = true))
-                Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(painterResource(R.drawable.ic_speed), null, Modifier.size(17.dp), tint = c.primary)
-                    Text(ui.speed, Modifier.padding(start = 6.dp), color = c.primary, style = type(14, 20, medium = true))
+            Column(Modifier.weight(1f).padding(start = 18.dp)) {
+                Text(stringResource(R.string.sky_time), color = c.onSurfaceVariant, style = type(11, 16))
+                Text(ui.eta, Modifier.padding(top = 2.dp), color = c.onSurface, style = type(21, 28, medium = true))
+                Row(Modifier.padding(top = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(painterResource(R.drawable.ic_download), null, Modifier.size(14.dp), tint = c.onSurfaceVariant)
+                    Text(ui.speed, Modifier.padding(start = 5.dp), color = c.onSurfaceVariant, style = type(12, 18, medium = true))
                 }
-                Text(ui.bytes, Modifier.padding(top = 4.dp), color = c.onSurfaceVariant, style = type(12, 17))
+                Text(ui.bytes, Modifier.padding(top = 2.dp), color = c.onSurfaceVariant, style = type(11, 16))
             }
         }
 
@@ -133,50 +132,50 @@ fun DownloadScreen(
         var closedNote by remember { mutableStateOf("") }
         if (ui.retryNote.isNotEmpty() && ui.retryNote != closedNote) {
             Row(
-                Modifier.padding(start = 16.dp, top = 10.dp, end = 16.dp).fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp)).background(c.tertiaryContainer)
-                    .padding(start = 14.dp, top = 8.dp, end = 4.dp, bottom = 8.dp),
+                Modifier.padding(start = 18.dp, top = 8.dp, end = 18.dp).fillMaxWidth()
+                    .clip(RoundedCornerShape(6.dp)).background(c.errorContainer),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(Modifier.size(36.dp).clip(CircleShape).background(c.tertiary.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
-                    Icon(painterResource(R.drawable.ic_retry), null, Modifier.size(20.dp), tint = c.onTertiaryContainer)
-                }
-                Text(ui.retryNote, Modifier.weight(1f).padding(start = 12.dp), color = c.onTertiaryContainer, style = type(14, 20))
+                Box(Modifier.width(2.dp).heightIn(min = 44.dp).background(c.error))
+                Icon(painterResource(R.drawable.ic_retry), null, Modifier.padding(start = 10.dp).size(16.dp), tint = c.onErrorContainer)
+                Text(ui.retryNote, Modifier.weight(1f).padding(start = 8.dp), color = c.onErrorContainer, style = type(12, 18))
                 GlassIconButton(onClick = { closedNote = ui.retryNote }) {
-                    Icon(painterResource(R.drawable.ic_close), contentDescription = stringResource(R.string.close_notice), tint = c.onTertiaryContainer)
+                    Icon(painterResource(R.drawable.ic_close), contentDescription = stringResource(R.string.close_notice), Modifier.size(18.dp), tint = c.onErrorContainer)
                 }
             }
         }
 
         // list header
         Row(
-            Modifier.fillMaxWidth().padding(start = 20.dp, top = 16.dp, end = 20.dp, bottom = 4.dp),
+            Modifier.fillMaxWidth().padding(start = 18.dp, top = 14.dp, end = 18.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(stringResource(R.string.files_header), Modifier.weight(1f), color = c.onSurface, style = type(16, 22, medium = true))
-            Text(ui.counts, color = c.onSurfaceVariant, style = type(12, 16))
+            Text(stringResource(R.string.files_header), Modifier.weight(1f), color = c.onSurface, style = type(14, 20, medium = true))
+            Text(ui.counts, color = c.onSurfaceVariant, style = type(11, 16))
         }
 
         // one row per file of the batch
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 16.dp)) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 18.dp)) {
             items(ui.batch.size) { i ->
                 val info = ui.batch[i]
                 val current = i == ui.batchIndex - 1
                 val finished = i < ui.batchIndex - 1
                 val pct = if (current && ui.currentTotal > 0) (ui.currentDone * 100 / ui.currentTotal).toInt().coerceIn(0, 100) else 0
                 FileRow(info, current, finished, pct, rowMeta(info, current, finished), ui.thumbVersion)
+                Box(Modifier.fillMaxWidth().height(1.dp).background(c.outlineVariant.copy(alpha = .65f)))
             }
         }
 
-        KeepAwakeRow(keepAwake, onKeepAwake, Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp))
+        KeepAwakeRow(keepAwake, onKeepAwake, Modifier.padding(start = 18.dp, top = 6.dp, end = 18.dp))
+        Box(Modifier.fillMaxWidth().padding(horizontal = 18.dp).height(1.dp).background(c.outlineVariant.copy(alpha = .65f)))
 
         // cancel (outlined) / keep downloading in the background (back to the gallery, the main way out)
         Row(
-            Modifier.fillMaxWidth().padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            Modifier.fillMaxWidth().padding(start = 18.dp, top = 10.dp, end = 18.dp, bottom = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            FujiButton(stringResource(R.string.cancel), onCancel, Modifier.weight(1f), kind = ButtonKind.Outlined, height = 56.dp, contentColor = c.onSurface)
-            FujiButton(stringResource(R.string.keep_in_background), onBackground, Modifier.weight(2f), kind = ButtonKind.Filled, height = 56.dp)
+            FujiButton(stringResource(R.string.cancel), onCancel, Modifier.weight(1f), kind = ButtonKind.Outlined, height = 48.dp, contentColor = c.onSurface)
+            FujiButton(stringResource(R.string.keep_in_background), onBackground, Modifier.weight(2f), kind = ButtonKind.Filled, height = 48.dp)
         }
     }
 }
@@ -186,36 +185,35 @@ private fun FileRow(info: ObjectInfo, current: Boolean, finished: Boolean, pct: 
     val c = MaterialTheme.colorScheme
     // Thumbs is a plain cache, not Compose state: thumbVersion changes when thumbnails land, so the row is drawn again
     val bitmap = remember(info, thumbVersion) { Thumbs.get(info)?.thumbnailPainter() }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)).background(c.surfaceContainer)) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(44.dp).clip(RoundedCornerShape(2.dp)).background(c.surfaceContainerHigh)) {
             if (bitmap != null) {
                 Image(bitmap, contentDescription = null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             }
         }
-        Column(Modifier.weight(1f).padding(start = 14.dp)) {
-            Text(info.filename, color = c.onSurface, style = type(16, 24), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(meta, color = c.onSurfaceVariant, style = type(14, 20), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text(info.filename, color = c.onSurface, style = type(14, 21), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(meta, color = c.onSurfaceVariant, style = type(11, 16), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         when {
-            // a fixed 40 dp square: ring, number and check share the same centre
-            finished -> Box(Modifier.padding(start = 8.dp).size(40.dp), contentAlignment = Alignment.Center) {
+            finished -> Box(Modifier.padding(start = 8.dp).size(28.dp), contentAlignment = Alignment.Center) {
                 Icon(
-                    painterResource(R.drawable.ic_check), contentDescription = stringResource(R.string.cd_done),
-                    Modifier.size(28.dp).clip(CircleShape).background(c.primary).padding(6.dp), tint = c.onPrimary,
+                    painterResource(R.drawable.ic_downloaded), contentDescription = stringResource(R.string.cd_done),
+                    Modifier.size(19.dp), tint = c.onSurface,
                 )
             }
             current -> {
                 val cd = stringResource(R.string.cd_in_progress, pct)
                 Box(
-                    Modifier.padding(start = 8.dp).size(40.dp)
+                    Modifier.padding(start = 8.dp).size(34.dp)
                         .semantics { contentDescription = cd },
                     contentAlignment = Alignment.Center,
                 ) {
-                    LightRing(Modifier.size(40.dp), pct / 100f)
-                    Text("$pct%", color = c.primary, style = type(10, 12, medium = true))
+                    LightRing(Modifier.size(30.dp), pct / 100f)
+                    Text("$pct%", color = c.onSurface, style = type(8, 11, medium = true))
                 }
             }
-            else -> Text(stringResource(R.string.queued), Modifier.padding(start = 8.dp), color = c.onSurfaceVariant, style = type(12, 16, medium = true), maxLines = 1)
+            else -> Text(stringResource(R.string.queued), Modifier.padding(start = 8.dp), color = c.onSurfaceVariant, style = type(11, 16), maxLines = 1)
         }
     }
 }

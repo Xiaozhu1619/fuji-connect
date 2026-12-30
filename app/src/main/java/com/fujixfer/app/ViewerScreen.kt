@@ -3,6 +3,7 @@ package com.fujixfer.app
 import androidx.compose.ui.res.stringResource
 import android.graphics.Bitmap
 import android.view.View
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -43,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -203,7 +205,7 @@ fun ViewerScreen(s: ViewerState, a: ViewerActions) {
     var reveal by remember { mutableFloatStateOf(0f) }
     var sheetH by remember { mutableIntStateOf(0) }
     var sheetJob by remember { mutableStateOf<Job?>(null) }
-    val gap = with(density) { 16.dp.toPx() }
+    val gap = 0f // pages meet edge to edge: no black seam sweeping across when the swipe is between near-identical shots
     val minFling = with(density) { 350.dp.toPx() }
     val pageW = boxW + gap
 
@@ -503,7 +505,9 @@ fun ViewerScreen(s: ViewerState, a: ViewerActions) {
         ) {
             // previous
             Box(Modifier.fillMaxSize().graphicsLayer { translationX = offsetX - pageW }) {
-                if (!animating) s.prev?.let { Page(it, stringResource(R.string.cd_prev_photo)) }
+                if (!animating) s.prev?.let {
+                    Page(it, stringResource(R.string.cd_prev_photo), s.items.getOrNull(s.index - 1)?.handle ?: (s.index - 1))
+                }
             }
             // current: slides, follows a vertical drag (shrinking a little), zooms
             Box(
@@ -526,7 +530,7 @@ fun ViewerScreen(s: ViewerState, a: ViewerActions) {
                     }
                 } else if (s.imageVisible && bmp != null) {
                     Page(
-                        bmp, stringResource(R.string.cd_photo),
+                        bmp, stringResource(R.string.cd_photo), s.items.getOrNull(s.index)?.handle ?: s.index,
                         Modifier.graphicsLayer {
                             scaleX = zs.zoom
                             scaleY = zs.zoom
@@ -562,7 +566,9 @@ fun ViewerScreen(s: ViewerState, a: ViewerActions) {
             }
             // next
             Box(Modifier.fillMaxSize().graphicsLayer { translationX = offsetX + pageW }) {
-                if (!animating) s.next?.let { Page(it, stringResource(R.string.cd_next_photo)) }
+                if (!animating) s.next?.let {
+                    Page(it, stringResource(R.string.cd_next_photo), s.items.getOrNull(s.index + 1)?.handle ?: (s.index + 1))
+                }
             }
         }
 
@@ -601,7 +607,6 @@ fun ViewerScreen(s: ViewerState, a: ViewerActions) {
       // the details sheet: it comes up from the bottom edge under the finger, the picture moving up above it; a drag
       // on it moves it too, a tap on the picture, a drag down or back puts it away
       s.panel?.let { ui ->
-          val c = MaterialTheme.colorScheme
           Column(
               Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                   .onSizeChanged { sheetH = it.height }
@@ -614,10 +619,9 @@ fun ViewerScreen(s: ViewerState, a: ViewerActions) {
                       enabled = reveal > 0f && !closing,
                       onDragStopped = { v -> releaseSheet(v) },
                   )
-                  .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(c.surfaceContainerLow)
+                  .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)).background(Color(0xFF141414))
                   .navigationBarsPadding(),
           ) {
-              Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { SheetHandle() }
               DetailsContent(ui, a.onDetailsSelect, {
                   settleSheet(false)
                   a.onDownload()
@@ -671,14 +675,23 @@ private fun SharedPicture(bitmap: Bitmap, origin: Rect?, boxPos: Offset, t: Floa
     }
 }
 
-/** One picture fitted to the screen. */
+/** One picture fitted to the screen. Same file upgrading (thumbnail → preview → original) cross-fades instead of popping. */
 @Composable
-private fun Page(bitmap: Bitmap, description: String, modifier: Modifier = Modifier) {
-    val img = remember(bitmap) { bitmap.asImageBitmap() }
-    Image(
-        img, contentDescription = description, modifier = modifier.fillMaxSize(), contentScale = ContentScale.Fit,
-        filterQuality = FilterQuality.Medium, // the same filter as SharedPicture: no change of sharpness when the animation hands over
-    )
+private fun Page(bitmap: Bitmap, description: String, pageKey: Any?, modifier: Modifier = Modifier) {
+    key(pageKey) {
+        Crossfade(
+            targetState = bitmap,
+            modifier = Modifier.fillMaxSize(),
+            animationSpec = tween(220, easing = FastOutSlowInEasing),
+            label = "pageBitmap",
+        ) { frame ->
+            val img = remember(frame) { frame.asImageBitmap() }
+            Image(
+                img, contentDescription = description, modifier = modifier.fillMaxSize(), contentScale = ContentScale.Fit,
+                filterQuality = FilterQuality.Medium, // the same filter as SharedPicture: no change of sharpness when the animation hands over
+            )
+        }
+    }
 }
 
 /**
@@ -697,12 +710,12 @@ fun ViewerStrip(items: List<ObjectInfo>, current: Int, tick: Int, chosen: Set<Lo
         first[0] = false
     }
     val stripCd = stringResource(R.string.cd_other_photos)
-    BoxWithConstraints(Modifier.fillMaxWidth().height(64.dp).semantics { contentDescription = stripCd }) {
+    BoxWithConstraints(Modifier.fillMaxWidth().height(58.dp).semantics { contentDescription = stripCd }) {
         LazyRow(
             Modifier.fillMaxSize(),
             state = state,
-            contentPadding = PaddingValues(horizontal = (maxWidth - 52.dp) / 2),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            contentPadding = PaddingValues(horizontal = (maxWidth - 46.dp) / 2),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             items(items.size) { i ->
@@ -715,7 +728,7 @@ fun ViewerStrip(items: List<ObjectInfo>, current: Int, tick: Int, chosen: Set<Lo
 
 @Composable
 private fun StripCell(info: ObjectInfo, open: Boolean, tick: Int, selected: Boolean, saved: Boolean, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(3.dp)
     val bmp = Thumbs.get(info)
     // a thumbnail missing now is drawn on the next refresh, when it arrives
     if (info.usbSlot > 0) {
@@ -731,14 +744,14 @@ private fun StripCell(info: ObjectInfo, open: Boolean, tick: Int, selected: Bool
         LaunchedEffect(info, tick) { if (Thumbs.get(info) == null) Thumbs.request(info) }
     }
     Box(
-        Modifier.size(52.dp).drawWithContent {
+        Modifier.size(46.dp).drawWithContent {
             drawContent()
             if (open) {
-                // the open file's ring, just outside the cell
+                // the open file's hairline ring, just outside the cell
                 val o = 1.5.dp.toPx()
                 drawRoundRect(
                     Color.White, Offset(-o, -o), Size(size.width + 2 * o, size.height + 2 * o),
-                    CornerRadius(14.dp.toPx() + o), style = Stroke(3.dp.toPx()),
+                    CornerRadius(3.dp.toPx() + o), style = Stroke(1.5.dp.toPx()),
                 )
             }
         }.clip(shape).background(Color(0x33FFFFFF)).clickable(onClick = onClick),
@@ -746,11 +759,11 @@ private fun StripCell(info: ObjectInfo, open: Boolean, tick: Int, selected: Bool
         if (bmp != null) {
             val img = remember(bmp) { bmp.thumbnailPainter() }
             Image(
-                img, contentDescription = null, modifier = Modifier.fillMaxSize().graphicsLayer { alpha = if (open) 1f else 0.8f },
+                img, contentDescription = null, modifier = Modifier.fillMaxSize().graphicsLayer { alpha = if (open) 1f else 0.78f },
                 contentScale = ContentScale.Crop,
             )
         }
-        if (selected) PhotoMark(true, Modifier.align(Alignment.TopStart).padding(2.dp))
-        if (saved) PhotoMark(false, Modifier.align(Alignment.BottomEnd).padding(2.dp))
+        if (selected) PhotoMark(true, Modifier.align(Alignment.TopStart).padding(2.dp), small = true)
+        if (saved) PhotoMark(false, Modifier.align(Alignment.BottomEnd).padding(3.dp), small = true)
     }
 }

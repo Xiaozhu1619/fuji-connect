@@ -104,8 +104,8 @@ fun GalleryTop(ui: GalleryTopUi, a: GalleryTopActions) {
     var slots by remember { mutableStateOf(false) }
     var filters by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().height(68.dp).padding(start = 18.dp, end = 10.dp),
-            verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().height(58.dp).padding(start = 18.dp, end = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
             val home = stringResource(R.string.sky_home)
             Box(Modifier.weight(1f).height(48.dp).clickable(onClickLabel = home, onClick = a.onBack),
                 contentAlignment = Alignment.CenterStart) {
@@ -116,16 +116,14 @@ fun GalleryTop(ui: GalleryTopUi, a: GalleryTopActions) {
                 Box {
                     val slot = ui.cardFilter
                     SkyButton(R.drawable.sky_slot, stringResource(R.string.sky_slot), slot != 0) { slots = true }
-                    if (slot != 0) Box(Modifier.align(Alignment.BottomEnd).padding(2.dp).size(17.dp)
-                        .background(c.primaryContainer, CircleShape), contentAlignment = Alignment.Center) {
-                        Text(slot.toString(), style = type(11, 14, medium = true), color = c.onPrimaryContainer)
-                    }
-                    DropdownMenu(shape = RoundedCornerShape(18.dp), containerColor = c.surfaceContainer,
+                    if (slot != 0) Text(slot.toString(), Modifier.align(Alignment.BottomEnd).padding(end = 4.dp, bottom = 4.dp),
+                        color = c.onSurface, style = type(9, 12, medium = true))
+                    DropdownMenu(shape = RoundedCornerShape(8.dp), containerColor = c.surfaceContainer,
                         expanded = slots, onDismissRequest = { slots = false }) {
                         for (i in 0..2) {
                             val title = if (i == 0) stringResource(R.string.sky_all) else stringResource(R.string.sky_card, i)
                             DropdownMenuItem(text = { Text(title) }, trailingIcon = {
-                                if (i == slot) Icon(painterResource(R.drawable.ic_check), null, tint = c.primary)
+                                if (i == slot) Icon(painterResource(R.drawable.ic_check), null, tint = c.onSurface)
                             }, onClick = { slots = false; if (i != slot) a.onCard(i) })
                         }
                     }
@@ -134,11 +132,11 @@ fun GalleryTop(ui: GalleryTopUi, a: GalleryTopActions) {
             Box {
                 SkyButton(R.drawable.sky_filter, stringResource(R.string.sky_filter),
                     ui.chips.drop(1).any { it.selected }) { filters = true }
-                DropdownMenu(shape = RoundedCornerShape(18.dp), containerColor = c.surfaceContainer,
+                DropdownMenu(shape = RoundedCornerShape(8.dp), containerColor = c.surfaceContainer,
                         expanded = filters, onDismissRequest = { filters = false }) {
                     ui.chips.forEachIndexed { i, chip ->
                         DropdownMenuItem(text = { Text(chip.label) }, trailingIcon = {
-                            if (chip.selected) Icon(painterResource(R.drawable.ic_check), null, tint = c.primary)
+                            if (chip.selected) Icon(painterResource(R.drawable.ic_check), null, tint = c.onSurface)
                         }, onClick = { filters = false; a.onFilter(i) })
                     }
                     HorizontalDivider()
@@ -158,12 +156,16 @@ fun GalleryTop(ui: GalleryTopUi, a: GalleryTopActions) {
         }
         // errors while connected
         if (ui.banner.isNotEmpty()) {
-            Text(
-                ui.banner,
-                Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                    .background(c.errorContainer).clickable(role = Role.Button, onClick = a.onBanner).padding(14.dp),
-                color = c.onErrorContainer, style = type(14, 20),
-            )
+            Row(
+                Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp).fillMaxWidth().clip(RoundedCornerShape(6.dp))
+                    .background(c.errorContainer).clickable(role = Role.Button, onClick = a.onBanner),
+            ) {
+                Box(Modifier.width(2.dp).heightIn(min = 44.dp).background(c.error))
+                Text(
+                    ui.banner, Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 10.dp),
+                    color = c.onErrorContainer, style = type(13, 20),
+                )
+            }
         }
 
         // over the saved gallery: the connection being made (or the way to make one)
@@ -194,21 +196,22 @@ private fun LinkCard(link: GalleryLink, onAction: () -> Unit) {
     val c = MaterialTheme.colorScheme
     val now = tickingNow()
     Row(
-        Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp).fillMaxWidth().height(64.dp)
-            .clip(RoundedCornerShape(20.dp)).background(c.secondaryContainer).padding(start = 14.dp, end = 8.dp),
+        Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp).fillMaxWidth().height(60.dp)
+            .clip(RoundedCornerShape(8.dp)).border(1.dp, c.outlineVariant, RoundedCornerShape(8.dp))
+            .padding(start = 12.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (link.startedAt > 0) {
-            LightRing(Modifier.size(32.dp))
+            LightRing(Modifier.size(28.dp))
         } else {
-            Icon(painterResource(R.drawable.ic_wifi_off), null, Modifier.size(24.dp), tint = c.onSecondaryContainer)
+            Icon(painterResource(R.drawable.ic_wifi_off), null, Modifier.size(22.dp), tint = c.onSurfaceVariant)
         }
-        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+        Column(Modifier.weight(1f).padding(start = 11.dp)) {
             val secs = if (link.startedAt > 0) " " + seconds((now - link.startedAt).coerceAtLeast(0)) else ""
-            Text(link.title + secs, color = c.onSecondaryContainer, style = type(14, 20, medium = true), maxLines = 1)
-            Text(link.sub, color = c.onSecondaryContainer, style = type(12, 16), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(link.title + secs, color = c.onSurface, style = type(13, 19, medium = true), maxLines = 1)
+            Text(link.sub, color = c.onSurfaceVariant, style = type(11, 16), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        FujiButton(link.action, onAction, kind = ButtonKind.Text, height = 48.dp)
+        FujiButton(link.action, onAction, kind = ButtonKind.Text, height = 40.dp, contentColor = c.onSurface)
     }
 }
 
@@ -223,30 +226,32 @@ internal fun FilterChip(
     onTrailing: (() -> Unit)? = null, trailingDescription: String? = null,
 ) {
     val c = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(24.dp)
-    val content = if (selected) c.onSecondaryContainer else c.onSurfaceVariant
+    val shape = RoundedCornerShape(5.dp)
+    val content = if (selected) c.surface else c.onSurface
     Row(
-        Modifier.height(40.dp).clip(shape).background(if (selected) c.primaryContainer else Color.Transparent)
+        Modifier.height(32.dp).clip(shape)
+            .background(if (selected) c.onSurface else Color.Transparent)
+            .then(if (selected) Modifier else Modifier.border(1.dp, c.outlineVariant, shape))
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(start = if (leading != null && selected && trailing == null) 8.dp else 16.dp, end = if (onTrailing != null) 0.dp else 16.dp),
+            .padding(start = if (leading != null) 9.dp else 12.dp, end = if (onTrailing != null) 0.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (leading != null) {
-            Icon(painterResource(leading), null, Modifier.size(18.dp), tint = content)
-            Box(Modifier.width(6.dp))
+            Icon(painterResource(leading), null, Modifier.size(14.dp), tint = content)
+            Box(Modifier.width(5.dp))
         }
-        Text(label, color = content, style = type(14, 20, medium = true), maxLines = 1)
+        Text(label, color = content, style = type(12, 16, medium = true), maxLines = 1)
         if (trailing != null) {
             if (onTrailing != null) {
                 Box(
-                    Modifier.fillMaxHeight().width(40.dp).clickable(role = Role.Button, onClick = onTrailing),
+                    Modifier.fillMaxHeight().width(32.dp).clickable(role = Role.Button, onClick = onTrailing),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(painterResource(trailing), trailingDescription, Modifier.size(18.dp), tint = content)
+                    Icon(painterResource(trailing), trailingDescription, Modifier.size(14.dp), tint = content)
                 }
             } else {
-                Box(Modifier.width(6.dp))
-                Icon(painterResource(trailing), null, Modifier.size(18.dp), tint = content)
+                Box(Modifier.width(5.dp))
+                Icon(painterResource(trailing), null, Modifier.size(14.dp), tint = content)
             }
         }
     }
@@ -279,46 +284,44 @@ fun GalleryBottom(
     Column(Modifier.fillMaxWidth()) {
         if (ui.strip) {
             Row(
-                Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp).fillMaxWidth().height(64.dp)
-                    .glass(RoundedCornerShape(28.dp), Glass.Panel)
-                    .clickable(role = Role.Button, onClick = onStrip).padding(horizontal = 16.dp),
+                Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp).fillMaxWidth().height(58.dp)
+                    .clip(RoundedCornerShape(8.dp)).border(1.dp, c.outlineVariant, RoundedCornerShape(8.dp))
+                    .background(c.surfaceContainer).clickable(role = Role.Button, onClick = onStrip)
+                    .padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
-                    LightRing(Modifier.size(36.dp), ui.stripPercent / 100f)
-                    Text(ui.stripPercent.toString(), color = c.onPrimaryContainer, style = type(10, 12, medium = true))
+                Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+                    LightRing(Modifier.size(32.dp), ui.stripPercent / 100f)
+                    Text(ui.stripPercent.toString(), color = c.onSurface, style = type(9, 12, medium = true))
                 }
-                Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                    Text(ui.stripTitle, color = c.onPrimaryContainer, style = type(14, 20, medium = true), maxLines = 1)
-                    Text(ui.stripSub, color = c.onPrimaryContainer, style = type(12, 16), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Column(Modifier.weight(1f).padding(start = 11.dp)) {
+                    Text(ui.stripTitle, color = c.onSurface, style = type(13, 19, medium = true), maxLines = 1)
+                    Text(ui.stripSub, color = c.onSurfaceVariant, style = type(11, 16), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Text(stringResource(R.string.open), Modifier.padding(start = 8.dp), color = c.onPrimaryContainer, style = type(14, 20, medium = true))
+                Text(stringResource(R.string.open), Modifier.padding(start = 8.dp), color = c.onSurface, style = type(13, 19, medium = true))
             }
         }
 
         if (ui.canDownload) {
-            // Both ends are semicircles. The equal inset keeps the two right arcs concentric.
-            val shape = CircleShape
-            val inset = 10.dp
-            Row(Modifier.padding(horizontal = 12.dp, vertical = 14.dp).fillMaxWidth()
-                .height(IntrinsicSize.Min).shadow(10.dp, shape).glass(shape, Glass.Panel)
-                .padding(start = 4.dp, end = inset, top = 8.dp, bottom = 8.dp),
+            Box(Modifier.fillMaxWidth().height(1.dp).background(c.outlineVariant))
+            Row(Modifier.fillMaxWidth().background(c.surfaceContainer)
+                .padding(start = 6.dp, end = 12.dp, top = 9.dp, bottom = 9.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 GlassIconButton(onClick = onClear) {
-                    Icon(painterResource(R.drawable.ic_close), stringResource(R.string.clear_selection), tint = c.onSurface)
+                    Icon(painterResource(R.drawable.ic_close), stringResource(R.string.clear_selection), Modifier.size(20.dp), tint = c.onSurface)
                 }
-                Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                    Text(ui.selTitle, color = c.onSurface, style = type(15, 20, medium = true), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(ui.selInfo, color = c.onSurfaceVariant, style = type(12, 18), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Column(Modifier.weight(1f).padding(start = 2.dp, end = 8.dp)) {
+                    Text(ui.selTitle, color = c.onSurface, style = type(14, 20, medium = true), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(ui.selInfo, color = c.onSurfaceVariant, style = type(11, 17), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (ui.canDelete) {
                     GlassIconButton(onClick = onDelete) {
-                        Icon(painterResource(R.drawable.ic_delete), stringResource(R.string.camera_delete), tint = c.error)
+                        Icon(painterResource(R.drawable.ic_delete), stringResource(R.string.camera_delete), Modifier.size(19.dp), tint = c.error)
                     }
                 }
                 FujiButton(stringResource(if (ui.later) R.string.tile_queue else R.string.download_title), onDownload,
-                    modifier = Modifier.fillMaxHeight().padding(vertical = 2.dp), kind = ButtonKind.Filled,
-                    enabled = ui.canDownload, height = 44.dp, shape = shape, compact = true,
+                    modifier = Modifier.padding(start = 4.dp), kind = ButtonKind.Filled,
+                    enabled = ui.canDownload, height = 42.dp, shape = RoundedCornerShape(6.dp), compact = true,
                     icon = if (ui.later) R.drawable.ic_clock else R.drawable.ic_download)
             }
         }

@@ -69,7 +69,7 @@ private fun ThemedContent(content: @Composable () -> Unit) {
     val base = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()
     val scheme = base.copy(
         secondary = colorResource(R.color.md_primary),
-        surfaceTint = colorResource(R.color.md_primary),
+        surfaceTint = colorResource(R.color.md_background),
         surfaceVariant = colorResource(R.color.md_surface_high),
         primary = colorResource(R.color.md_primary),
         onPrimary = colorResource(R.color.md_on_primary),
@@ -121,5 +121,11 @@ private fun ThemedContent(content: @Composable () -> Unit) {
             )
         }
     }
-    MaterialTheme(colorScheme = scheme, typography = typography, content = content)
+    MaterialTheme(colorScheme = scheme, typography = typography) {
+        // Guarantee readable default text colour in dark mode and remove every native ripple.
+        CompositionLocalProvider(
+            androidx.compose.material3.LocalContentColor provides scheme.onSurface,
+            androidx.compose.foundation.LocalIndication provides NoIndication,
+        ) { content() }
+    }
 }

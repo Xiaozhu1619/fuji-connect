@@ -2,6 +2,7 @@ package com.fujixfer.app
 
 import android.Manifest
 import android.content.pm.PackageManager
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import android.app.Application
 import android.content.ActivityNotFoundException
@@ -10,13 +11,16 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -98,11 +102,9 @@ class PhotoFrameActivity : ToolActivity() {
             }
         }
         val photo = model.photo
-        var managing by rememberSaveable { mutableStateOf(false) }
         var themes by remember { mutableStateOf(FrameThemes.all(prefs)) }
-        if (managing) FrameThemeManager(prefs) {
+        val themesLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
             themes = FrameThemes.all(prefs)
-            managing = false
             model.clearResult()
         }
         val pager = key(themes) {
@@ -117,13 +119,14 @@ class PhotoFrameActivity : ToolActivity() {
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
             Box(Modifier.fillMaxWidth()) {
                 ScreenBar(stringResource(R.string.frame_title)) { finish() }
-                TextButton({ managing = true }, enabled = !model.busy && !pager.isScrollInProgress,
-                    modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp)) {
-                    Text(stringResource(R.string.frame_themes))
+                Box(Modifier.align(Alignment.CenterEnd).padding(end = 8.dp)) {
+                    GlassTextButton({ themesLauncher.launch(Intent(this@PhotoFrameActivity, FrameThemeActivity::class.java)) }) {
+                        Text(stringResource(R.string.frame_themes), color = if (model.busy || pager.isScrollInProgress) colors.onSurfaceVariant else colors.onSurface)
+                    }
                 }
             }
             FramePicker(themes, pager, Modifier.fillMaxWidth().weight(1f), info, photo, !model.busy)
-            Box(Modifier.padding(horizontal = 20.dp)) {
+            Box(Modifier.padding(horizontal = 18.dp)) {
                 FrameInfoControls(info, !model.busy) { next ->
                     info = next
                     next.save(prefs, automatic = false)
@@ -135,7 +138,10 @@ class PhotoFrameActivity : ToolActivity() {
                 }
             }
 
-            if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            val busyH = 22.dp
+            if (model.busy) {
+                Box(Modifier.fillMaxWidth().height(busyH), contentAlignment = Alignment.Center) { LightRing(Modifier.size(18.dp)) }
+            } else Spacer(Modifier.height(busyH))
             val saved = model.saved
             val hint = when {
                 model.busy -> stringResource(R.string.frame_busy)
@@ -148,21 +154,21 @@ class PhotoFrameActivity : ToolActivity() {
                     stringResource(R.string.frame_missing)
                 else -> stringResource(R.string.frame_note)
             }
-            Text(hint, Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+            Text(hint, Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
                 color = if (model.error != 0) colors.error else colors.onSurfaceVariant,
-                style = type(13, 19), textAlign = TextAlign.Center)
+                style = type(11, 17), textAlign = TextAlign.Center)
             if (saved != null) GlassTextButton(onClick = { viewCopy(saved) }) {
-                Text(stringResource(R.string.frame_open))
-            }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(stringResource(R.string.frame_open), color = colors.onSurface)
+            } else Spacer(Modifier.height(4.dp))
+            Row(Modifier.fillMaxWidth().padding(start = 18.dp, top = 8.dp, end = 18.dp, bottom = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 FujiButton(stringResource(if (photo == null) R.string.frame_pick else R.string.frame_change),
                     choose, Modifier.weight(1f), if (photo == null) ButtonKind.Filled else ButtonKind.Outlined,
-                    enabled = !model.busy, height = 54.dp)
+                    enabled = !model.busy, height = 50.dp)
                 if (photo != null) {
                     FujiButton(stringResource(R.string.frame_export),
                         { model.save(FrameStyle(themes[pager.currentPage], info)) }, Modifier.weight(1f),
-                        ButtonKind.Filled, enabled = !model.busy && !pager.isScrollInProgress, height = 54.dp)
+                        ButtonKind.Filled, enabled = !model.busy && !pager.isScrollInProgress, height = 50.dp)
                 }
             }
         }

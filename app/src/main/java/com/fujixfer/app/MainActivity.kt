@@ -712,7 +712,14 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
             onDispose { }
         }
         androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().paperSurface()) {
-            if (showConnect || showConnecting || finishingLink) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showConnect || showConnecting || finishingLink,
+                modifier = Modifier.fillMaxSize(),
+                enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(280)) +
+                    androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(340, easing = OpticalEnter)) { -it / 6 },
+                exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(220)) +
+                    androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(260, easing = OpticalExit)) { -it / 6 },
+            ) {
                 OrbitHome(
                     ui = connectUi,
                     ssid = ssidText, onSsid = { ssidText = it },
@@ -753,9 +760,16 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
                     onCopy = { copyLog(DebugLog.text().lines().filter { it.isNotBlank() }.takeLast(300).joinToString("\n")) },
                     onRetry = { dismissedError = TransferState.status; connectClicked() },
                     onRepair = { dismissedError = TransferState.status; startBle(TransferService.ACTION_PAIR_BLE) },
+                    onLog = { showLog() },
                 )
             }
-            Layer(showGallery && !finishingLink) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showGallery && !finishingLink,
+                enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(280)) +
+                    androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(360, easing = OpticalEnter)) { it / 5 },
+                exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(220)) +
+                    androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(260, easing = OpticalExit)) { it / 5 },
+            ) {
                 androidx.compose.foundation.layout.Column(Modifier.fillMaxSize().paperSurface()) {
                     GalleryTop(galleryTopUi, galleryTopActions)
                     androidx.compose.foundation.layout.Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -1579,7 +1593,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
     /** What the details sheet shows for a file. */
     private fun detailsUi(info: ObjectInfo): DetailsUi {
         return DetailsUi(
-            title = info.filename.substringBeforeLast('.'),
+            title = info.filename,
             format = info.filename.substringAfterLast('.', "").uppercase(Locale.ROOT),
             date = formatDate(info.captureDate).ifEmpty { "—" },
             dims = if (info.width > 0 && info.height > 0) "${info.width} × ${info.height}" else "—",
@@ -1593,6 +1607,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
             selected = info.handle in selected,
             megapixels = if (info.width > 0 && info.height > 0) "${(info.width * info.height + 500_000) / 1_000_000} MP" else "",
             kind = info.filename.substringAfterLast('.', "").uppercase(Locale.ROOT),
+            slot = getString(R.string.sky_card, info.cardSlot()),
             onPhone = key(info) in done,
         )
     }

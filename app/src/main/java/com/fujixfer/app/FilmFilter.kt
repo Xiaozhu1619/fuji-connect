@@ -92,7 +92,7 @@ fun FilmSheet(options: List<FilmOption>, initial: Set<String>, onDismiss: () -> 
         onDismissRequest = onDismiss,
         containerColor = c.surfaceContainerLow,
         scrimColor = Color.Black.copy(alpha = 0.45f),
-        dragHandle = { SheetHandle() },
+        dragHandle = null,
     ) {
         Column(Modifier.fillMaxWidth().padding(start = 24.dp, top = 16.dp, end = 24.dp, bottom = 24.dp)) {
             Text(stringResource(R.string.filter_film), color = c.onSurface, style = type(22, 28))

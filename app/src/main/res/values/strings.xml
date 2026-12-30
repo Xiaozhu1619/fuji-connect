@@ -122,6 +122,8 @@
     <string name="details_on_phone">On the phone</string>
     <string name="details_size">Size</string>
     <string name="details_taken">Taken</string>
+    <string name="details_dims">Dimensions</string>
+    <string name="details_slot">Card slot</string>
     <string name="dim_hint">Minimum brightness to save battery\nTap to go back</string>
     <string name="dim_keep">Screen on while downloading</string>
     <string name="disc_again">Seeing the photos again needs a new connection</string>
@@ -284,6 +286,8 @@
     <string name="manual_close">Close manual</string>
     <string name="manual_connect">Connect without Bluetooth</string>
     <string name="manual_connection">Manual connection</string>
+    <string name="manual_overline">Manual connection</string>
+    <string name="manual_page_title">Connect to camera Wi‑Fi</string>
     <string name="manual_hint">For when the Wi-Fi was turned on from the camera\'s menu.</string>
     <string name="manual_pass">Network password (if any)</string>
     <string name="manual_ssid">Network name (empty = Wi-Fi already joined)</string>
@@ -371,6 +375,10 @@
     <string name="perm_notif_note">Notifications are optional: without them, downloads in the background are not shown.</string>
     <string name="perm_notif_sub">To show you downloads that go on with the screen off.</string>
     <string name="perm_title">Before you connect the camera</string>
+    <string name="perm_overline">FIRST SETUP</string>
+    <string name="perm_card_title">Only what is needed</string>
+    <string name="perm_card_sub">Nearby devices finds and joins the camera Wi‑Fi.</string>
+    <string name="perm_skip">Not now</string>
     <string name="preview_missing">Preview not available</string>
     <string name="queued">Queued</string>
     <plurals name="queued_for_camera">
@@ -471,6 +479,10 @@
     <string name="tab_wifi">Wi-Fi</string>
     <string name="the_camera">the camera</string>
     <string name="things_that_help">Things that sometimes help</string>
+    <string name="error_screen_title">Connection failed</string>
+    <string name="error_solutions">Possible solutions</string>
+    <string name="error_solutions_n">%1$d tips · tap to expand</string>
+    <string name="error_solutions_open_n">%1$d tips · tap to collapse</string>
     <string name="tile_phone">Phone</string>
     <string name="tile_queue">Queue</string>
     <string name="tip_apps">Close other apps that use the camera, such as XApp</string>

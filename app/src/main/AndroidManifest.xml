@@ -56,6 +56,8 @@
         <activity android:name=".SettingsActivity" android:exported="false" />
         <activity android:name=".LogActivity" android:exported="false" />
         <activity android:name=".PhotoFrameActivity" android:exported="false" />
+        <activity android:name=".FrameThemeActivity" android:exported="false" />
+        <activity android:name=".FrameThemeEditorActivity" android:exported="false" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

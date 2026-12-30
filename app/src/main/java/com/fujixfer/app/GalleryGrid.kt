@@ -52,6 +52,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
 
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
@@ -230,17 +232,18 @@ private fun HeaderRow(r: GridRow.Header, a: GridActions, tick: Int) {
     val c = MaterialTheme.colorScheme
     val all = a.allSelected(r.items)
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, top = 8.dp, end = 8.dp),
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp, top = 8.dp, end = 6.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // the day on one line, what it holds on a second one
         Column(Modifier.weight(1f)) {
-            Text(r.title, color = c.onSurface, style = type(16, 22, medium = true), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(r.title, color = c.onSurface, style = type(15, 21, medium = true), maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (r.sub.isNotEmpty()) {
-                Text(r.sub, color = c.onSurfaceVariant, style = type(12, 16), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(r.sub, color = c.onSurfaceVariant, style = type(11, 16), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        FujiButton(if (all) stringResource(R.string.header_deselect) else stringResource(R.string.header_select_all), { a.onHeader(r) }, kind = ButtonKind.Text, height = 48.dp)
+        FujiButton(if (all) stringResource(R.string.header_deselect) else stringResource(R.string.header_select_all), { a.onHeader(r) },
+            kind = ButtonKind.Text, height = 40.dp, compact = true)
     }
 }
 
@@ -265,8 +268,8 @@ private fun TilesRow(
 private fun GhostTile(modifier: Modifier) {
     val c = MaterialTheme.colorScheme
     val cd = stringResource(R.string.cd_ghost)
-    Box(modifier.background(c.surfaceContainer).semantics { contentDescription = cd }) {
-        LightRing(Modifier.align(Alignment.Center).size(22.dp))
+    Box(modifier.background(c.surfaceContainerLow).semantics { contentDescription = cd }) {
+        LightRing(Modifier.align(Alignment.Center).size(18.dp))
     }
 }
 
@@ -303,7 +306,7 @@ private fun Tile(
         modifier.onGloballyPositioned { a.onTileCoords(info.handle, it) }.graphicsLayer {
             alpha = if (coverHandle == info.handle) 0f else 1f
         }
-            .background(c.surfaceContainer)
+            .background(c.surfaceContainerLow)
             // a long press (and the drag after it) is the grid's: see the pointerInput of GalleryGrid
             .clickable(onClick = { a.onTap(info) })
             .semantics { contentDescription = ui.description },
@@ -313,7 +316,13 @@ private fun Tile(
             Modifier.fillMaxSize().drawWithContent {
                 drawContent()
                 val amount = selection.value
-                if (amount > 0f) drawRect(Color.Black, alpha = .18f * amount)
+                if (amount > 0f) {
+                    drawRect(Color.Black, alpha = .10f * amount)
+                    val sw = 2.dp.toPx()
+                    // Selected cell frame follows the theme: ink black on paper (light), warm white in dark mode.
+                    drawRect(c.onSurface, topLeft = Offset(sw / 2f, sw / 2f), size = Size(size.width - sw, size.height - sw),
+                        style = Stroke(sw), alpha = amount)
+                }
             },
             contentAlignment = Alignment.Center,
         ) {
@@ -321,41 +330,56 @@ private fun Tile(
                 Text(ui.placeholder, color = c.onSurfaceVariant, style = type(12, 16, medium = true), textAlign = TextAlign.Center)
             }
             if (ui.loading) {
-                LightRing(Modifier.size(22.dp))
+                LightRing(Modifier.size(20.dp))
             }
             val bmp = remember(ui.bitmap) { ui.bitmap?.thumbnailPainter() }
             val fade by animateFloatAsState(if (bmp != null) 1f else 0f, tween(180), label = "fade")
             if (bmp != null) {
-                val quiet = if (ui.done) 0.72f else 1f
+                val quiet = if (ui.done) 0.82f else 1f
                 Image(bmp, null, Modifier.fillMaxSize().graphicsLayer { alpha = fade * quiet }, contentScale = ContentScale.Crop)
             }
         }
 
-        if (ui.done) PhotoMark(false, Modifier.align(Alignment.BottomEnd).padding(5.dp), small = false)
+        if (ui.done) {
+            Box(
+                Modifier.align(Alignment.BottomEnd).padding(5.dp).size(20.dp)
+                    .clip(RoundedCornerShape(3.dp)).background(Color(0xCC111110)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(painterResource(R.drawable.ic_downloaded), stringResource(R.string.already_downloaded),
+                    Modifier.size(14.dp), tint = Color.White)
+            }
+        }
         if (ui.badge != null) {
             Row(
-                Modifier.align(Alignment.BottomStart).padding(8.dp).clip(RoundedCornerShape(6.dp)).background(Color(0x99000000))
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                Modifier.align(Alignment.BottomStart).padding(6.dp).clip(RoundedCornerShape(2.dp)).background(Color(0x99000000))
+                    .padding(horizontal = 4.dp, vertical = 1.5.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (ui.badgeIcon != null) {
-                    Icon(painterResource(ui.badgeIcon), null, Modifier.size(12.dp), tint = Color.White)
+                    Icon(painterResource(ui.badgeIcon), null, Modifier.size(10.dp), tint = Color.White)
                     Spacer(Modifier.width(2.dp))
                 }
                 Text(
                     ui.badge, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = type(11, 16, medium = true).copy(letterSpacing = 0.04.em),
+                    style = type(9, 13, medium = true).copy(letterSpacing = 0.04.em),
                 )
             }
         }
         if (ui.selected || selectionMode) {
             val action = stringResource(if (ui.selected) R.string.cd_selected_tap else R.string.cd_select_download)
-            Box(Modifier.align(Alignment.TopStart).size(44.dp)
+            Box(Modifier.align(Alignment.TopStart).size(40.dp)
                 .clickable(onClickLabel = action) { a.onToggle(info) }
-                .semantics { contentDescription = action }, contentAlignment = Alignment.Center) {
-                if (ui.selected) PhotoMark(true, Modifier, small = false)
-                else Box(Modifier.size(25.dp).background(Color(0x40000000), CircleShape)
-                    .border(1.6.dp, Color.White.copy(alpha = .94f), CircleShape))
+                .semantics { contentDescription = action }) {
+                val markShape = RoundedCornerShape(2.dp)
+                if (ui.selected) {
+                    Box(Modifier.padding(7.dp).size(20.dp).clip(markShape).background(c.onSurface), contentAlignment = Alignment.Center) {
+                        Icon(painterResource(R.drawable.ic_check), null, Modifier.size(14.dp), tint = c.surface)
+                    }
+                } else {
+                    Box(Modifier.padding(7.dp).size(20.dp).clip(markShape).background(Color(0x26000000))
+                        .border(1.5.dp, Color.White, markShape))
+                }
             }
         }
     }

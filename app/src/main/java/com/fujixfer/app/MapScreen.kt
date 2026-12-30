@@ -472,7 +472,7 @@ class MapScreen(
         Box(Modifier.fillMaxSize().background(c.background).systemBarsPadding()) {
             // map area: from under the top bar to the bottom; the sheet lies over it
             Box(
-                Modifier.fillMaxSize().padding(top = 64.dp).onSizeChanged {
+                Modifier.fillMaxSize().padding(top = 56.dp).onSizeChanged {
                     mapW = it.width
                     mapH = it.height
                 },
@@ -505,14 +505,14 @@ class MapScreen(
                 MapControls(Modifier.align(Alignment.TopEnd))
                 if (!online) {
                     Row(
-                        Modifier.align(Alignment.TopStart).padding(start = 16.dp, top = 72.dp).width(252.dp)
-                            .shadow(2.dp, RoundedCornerShape(20.dp)).background(c.secondaryContainer, RoundedCornerShape(20.dp))
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        Modifier.align(Alignment.TopStart).padding(start = 16.dp, top = 66.dp).width(252.dp)
+                            .clip(RoundedCornerShape(8.dp)).border(1.dp, c.outlineVariant, RoundedCornerShape(8.dp))
+                            .background(c.surfaceContainer).padding(horizontal = 12.dp, vertical = 10.dp),
                     ) {
-                        Icon(painterResource(R.drawable.ic_wifi_off), null, Modifier.size(20.dp), tint = c.onSecondaryContainer)
+                        Icon(painterResource(R.drawable.ic_wifi_off), null, Modifier.size(18.dp), tint = c.onSurfaceVariant)
                         Text(
                             stringResource(R.string.map_offline),
-                            Modifier.padding(start = 10.dp), color = c.onSecondaryContainer, style = type(13, 18),
+                            Modifier.padding(start = 9.dp), color = c.onSurface, style = type(12, 18),
                         )
                     }
                 }
@@ -520,8 +520,9 @@ class MapScreen(
                     Text(
                         emptyNote,
                         Modifier.align(Alignment.Center).padding(horizontal = 32.dp).offset { IntOffset(0, -covered() / 2) }
-                            .clip(RoundedCornerShape(16.dp)).background(c.surfaceContainer).padding(16.dp),
-                        color = c.onSurface, textAlign = TextAlign.Center, style = type(14, 20),
+                            .clip(RoundedCornerShape(8.dp)).border(1.dp, c.outlineVariant, RoundedCornerShape(8.dp))
+                            .background(c.surfaceContainer).padding(14.dp),
+                        color = c.onSurface, textAlign = TextAlign.Center, style = type(13, 20),
                     )
                 }
                 // the attribution stays above the sheet
@@ -535,17 +536,17 @@ class MapScreen(
             }
             // top app bar
             Row(
-                Modifier.fillMaxWidth().height(64.dp).background(c.background).padding(start = 4.dp, end = 8.dp).align(Alignment.TopCenter),
+                Modifier.fillMaxWidth().height(56.dp).background(c.background).padding(start = 6.dp, end = 10.dp).align(Alignment.TopCenter),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 GlassIconButton(onClick = { d.dismiss() }) {
-                    Icon(painterResource(R.drawable.ic_close), contentDescription = stringResource(R.string.close), tint = c.onSurface)
+                    Icon(painterResource(R.drawable.ic_close), contentDescription = stringResource(R.string.close), Modifier.size(21.dp), tint = c.onSurface)
                 }
-                Text(stringResource(R.string.map_title), Modifier.weight(1f).padding(start = 4.dp), color = c.onSurface, style = type(22, 28))
+                Text(stringResource(R.string.map_title), Modifier.weight(1f).padding(start = 2.dp), color = c.onSurface, style = type(20, 28, medium = true))
                 FujiButton(stringResource(R.string.reset), {
                     selected = emptySet()
                     noGps = false
-                }, kind = ButtonKind.Text, height = 40.dp)
+                }, kind = ButtonKind.Text, height = 38.dp, compact = true)
             }
             SheetLayer(Modifier.align(Alignment.BottomCenter))
         }
@@ -596,9 +597,9 @@ class MapScreen(
         LaunchedEffect(Unit) {
             if (z.isNew) pop.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMedium))
         }
-        val fill = if (all) c.primary else if (some) c.primaryContainer else c.background
-        val stroke = if (all) c.onPrimary else c.primary
-        val text = if (all) c.onPrimary else if (some) c.onPrimaryContainer else c.primary
+        val fill = if (all) c.onSurface else c.surface
+        val stroke = if (some) c.error else c.onSurface
+        val text = if (all) c.surface else c.onSurface
         val state = stringResource(
             when {
                 all -> R.string.map_cd_selected
@@ -616,18 +617,18 @@ class MapScreen(
             }.size(112.dp),
             contentAlignment = Alignment.Center,
         ) {
-            // selected: a soft halo around the circle
-            if (all) Box(Modifier.size(size + 28.dp).background(c.primary.copy(alpha = 0.14f), CircleShape))
-            // a group that splits when zoomed: a second ring, like a stack of photos
+            // selected: a restrained Fuji-red halo around the ink circle
+            if (all) Box(Modifier.size(size + 22.dp).background(c.error.copy(alpha = 0.16f), CircleShape).border(1.dp, c.error.copy(alpha = .55f), CircleShape))
+            // a group that splits when zoomed: a second hairline ring, like a stack of photos
             if (z.splittable) {
-                Box(Modifier.size(size + 10.dp).background(c.background.copy(alpha = 0.8f), CircleShape).border(1.5.dp, c.primary, CircleShape))
+                Box(Modifier.size(size + 9.dp).background(c.surface.copy(alpha = 0.8f), CircleShape).border(1.dp, c.onSurface, CircleShape))
             }
             Box(
                 Modifier.size(size).graphicsLayer {
                     scaleX = pop.value
                     scaleY = pop.value
                     alpha = ((pop.value - 0.4f) / 0.6f).coerceIn(0f, 1f)
-                }.shadow(3.dp, CircleShape).background(fill, CircleShape).border(2.dp, stroke, CircleShape).clip(CircleShape)
+                }.background(fill, CircleShape).border(1.5.dp, stroke, CircleShape).clip(CircleShape)
                     .combinedClickable(
                         onClick = { tapZone(z) },
                         onLongClick = {
@@ -651,17 +652,18 @@ class MapScreen(
         val focus = LocalFocusManager.current
         var query by remember { mutableStateOf("") }
         Row(
-            modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp).fillMaxWidth().height(56.dp)
-                .background(c.surfaceContainerHigh, RoundedCornerShape(28.dp)).padding(start = 16.dp, end = 8.dp),
+            modifier.padding(start = 16.dp, top = 10.dp, end = 16.dp).fillMaxWidth().height(44.dp)
+                .clip(RoundedCornerShape(8.dp)).background(c.surfaceContainer)
+                .border(1.dp, c.outlineVariant, RoundedCornerShape(8.dp)).padding(start = 12.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(painterResource(R.drawable.ic_search), null, Modifier.size(24.dp), tint = c.onSurfaceVariant)
+            Icon(painterResource(R.drawable.ic_search), null, Modifier.size(17.dp), tint = c.onSurfaceVariant)
             BasicTextField(
                 value = query, onValueChange = { query = it },
-                modifier = Modifier.weight(1f).padding(start = 12.dp),
+                modifier = Modifier.weight(1f).padding(start = 10.dp),
                 singleLine = true,
-                textStyle = type(16, 24).copy(color = c.onSurface),
-                cursorBrush = SolidColor(c.primary),
+                textStyle = type(13, 20).copy(color = c.onSurface),
+                cursorBrush = SolidColor(c.onSurface),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = {
                     searchPlace(query)
@@ -669,7 +671,7 @@ class MapScreen(
                 }),
                 decorationBox = { inner ->
                     Box(contentAlignment = Alignment.CenterStart) {
-                        if (query.isEmpty()) Text(stringResource(R.string.map_search), color = c.onSurfaceVariant, style = type(16, 24), maxLines = 1)
+                        if (query.isEmpty()) Text(stringResource(R.string.map_search), color = c.onSurfaceVariant, style = type(13, 20), maxLines = 1)
                         inner()
                     }
                 },
@@ -680,25 +682,27 @@ class MapScreen(
     @Composable
     private fun MapControls(modifier: Modifier) {
         val c = MaterialTheme.colorScheme
-        val shape = RoundedCornerShape(16.dp)
-        Column(modifier.padding(top = 84.dp, end = 16.dp).width(48.dp).clip(shape).background(c.surfaceContainerHigh)) {
-            GlassIconButton(onClick = { map?.animateCamera(CameraUpdateFactory.zoomIn()) }) {
-                Icon(painterResource(R.drawable.ic_plus), contentDescription = stringResource(R.string.zoom_in), tint = c.onSurface)
+        val shape = RoundedCornerShape(8.dp)
+        Column(modifier.padding(top = 64.dp, end = 16.dp).width(42.dp).clip(shape).background(c.surfaceContainer)
+            .border(1.dp, c.outlineVariant, shape)) {
+            Box(Modifier.fillMaxWidth().height(42.dp).clickable(role = Role.Button) { map?.animateCamera(CameraUpdateFactory.zoomIn()) }, contentAlignment = Alignment.Center) {
+                Icon(painterResource(R.drawable.ic_plus), contentDescription = stringResource(R.string.zoom_in), Modifier.size(18.dp), tint = c.onSurface)
             }
             Box(Modifier.fillMaxWidth().height(1.dp).background(c.outlineVariant))
-            GlassIconButton(onClick = { map?.animateCamera(CameraUpdateFactory.zoomOut()) }) {
-                Icon(painterResource(R.drawable.ic_minus), contentDescription = stringResource(R.string.zoom_out), tint = c.onSurface)
+            Box(Modifier.fillMaxWidth().height(42.dp).clickable(role = Role.Button) { map?.animateCamera(CameraUpdateFactory.zoomOut()) }, contentAlignment = Alignment.Center) {
+                Icon(painterResource(R.drawable.ic_minus), contentDescription = stringResource(R.string.zoom_out), Modifier.size(18.dp), tint = c.onSurface)
             }
         }
         Box(
-            modifier.padding(top = 196.dp, end = 16.dp).size(48.dp).glass(shape, Glass.Panel)
+            modifier.padding(top = 168.dp, end = 16.dp).size(42.dp).clip(shape).background(c.surfaceContainer)
+                .border(1.dp, c.outlineVariant, shape)
                 .clickable(role = Role.Button) {
                     framed = false
                     frameAll()
                 },
             contentAlignment = Alignment.Center,
         ) {
-            Icon(painterResource(R.drawable.ic_fit_all), contentDescription = stringResource(R.string.map_fit_all), tint = c.onSurface)
+            Icon(painterResource(R.drawable.ic_fit_all), contentDescription = stringResource(R.string.map_fit_all), Modifier.size(18.dp), tint = c.onSurface)
         }
     }
 
@@ -745,7 +749,7 @@ class MapScreen(
             return if (compact <= 0f) 1f else (1f - sheetOffset / compact).coerceIn(0f, 1f)
         }
         val goEnabled by remember { derivedStateOf { hiddenFraction() < 0.5f } }
-        val shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        val shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
 
         Box(
             modifier.fillMaxWidth().onSizeChanged { sheetH = it.height }.pointerInput(Unit) {
@@ -804,8 +808,8 @@ class MapScreen(
             },
         ) {
             Column(
-                Modifier.fillMaxWidth().offset { IntOffset(0, sheetOffset.roundToInt()) }.shadow(2.dp, shape)
-                    .background(c.surfaceContainerLow, shape).padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                Modifier.fillMaxWidth().offset { IntOffset(0, sheetOffset.roundToInt()) }
+                    .background(c.surfaceContainer, shape).padding(start = 18.dp, end = 18.dp, bottom = 22.dp),
             ) {
                 // header: handle, headline, summary
                 Column(
@@ -815,13 +819,13 @@ class MapScreen(
                     Box(Modifier.align(Alignment.CenterHorizontally).size(width = 32.dp, height = 4.dp).background(c.outline, RoundedCornerShape(2.dp)))
                     Text(
                         headline,
-                        Modifier.fillMaxWidth().padding(start = 8.dp, top = 14.dp, end = 8.dp).graphicsLayer { alpha = 1f - hiddenFraction() },
-                        color = c.onSurface, style = type(22, 28), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        Modifier.fillMaxWidth().padding(start = 2.dp, top = 12.dp, end = 2.dp).graphicsLayer { alpha = 1f - hiddenFraction() },
+                        color = c.onSurface, style = type(21, 28, medium = true), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         subline,
-                        Modifier.fillMaxWidth().padding(start = 8.dp, top = 2.dp, end = 8.dp).graphicsLayer { alpha = 1f - hiddenFraction() },
-                        color = c.onSurfaceVariant, style = type(14, 20), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        Modifier.fillMaxWidth().padding(start = 2.dp, top = 2.dp, end = 2.dp).graphicsLayer { alpha = 1f - hiddenFraction() },
+                        color = c.onSurfaceVariant, style = type(12, 18), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
                 FujiButton(

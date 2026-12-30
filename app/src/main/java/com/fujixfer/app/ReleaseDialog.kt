@@ -112,46 +112,62 @@ internal fun ReleaseDialog(activity: ComponentActivity, installed: String, close
     val found = model.release
     val error = model.error
     val busy = model.downloading
-    AlertDialog(onDismissRequest = dismiss, title = { Text(stringResource(R.string.release_check)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(stringResource(R.string.release_current, installed))
-                if (found?.newer == true) Text(stringResource(R.string.release_found, found.tag))
-                when {
-                    error != 0 -> Text(stringResource(error))
-                    found == null -> Row(verticalAlignment = Alignment.CenterVertically) {
-                        LightRing(Modifier.size(21.dp))
-                        Text(stringResource(R.string.release_checking), Modifier.padding(start = 10.dp))
-                    }
-                    !found.newer -> Text(stringResource(R.string.release_latest, found.tag))
-                    found.url == null -> Text(stringResource(R.string.update_missing))
-                    busy -> {
-                        val (done, total) = model.bytes
-                        val fraction = if (total > 0) done.toFloat() / total else null
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            LightRing(Modifier.size(36.dp), fraction)
-                            val size = Formatter.formatShortFileSize(activity, done)
-                            val detail = if (total > 0) "${100 * done / total}% · $size / ${Formatter.formatShortFileSize(activity, total)}" else size
-                            Text(if (done == total && total > 0) stringResource(R.string.update_checking_file)
-                                else stringResource(R.string.update_progress, detail), Modifier.padding(start = 12.dp))
-                        }
-                    }
-                    file != null -> Text(stringResource(R.string.update_ready))
-                    found.size > 0 -> Text(Formatter.formatShortFileSize(activity, found.size))
-                }
-            }
-        },
-        confirmButton = {
+    val c = MaterialTheme.colorScheme
+    val confirmText: String? = when {
+        busy -> null
+        file != null -> stringResource(if (error == R.string.update_allow) R.string.update_permission else R.string.update_install)
+        error != 0 || (found?.newer == true && found.url == null) -> stringResource(R.string.retry)
+        found?.newer == true -> stringResource(R.string.update_get)
+        else -> null
+    }
+    val onConfirm: (() -> Unit)? = if (confirmText == null) null else {
+        {
             when {
-                busy -> Unit
-                file != null -> GlassTextButton({ model.launchInstaller = true }) {
-                    Text(stringResource(if (error == R.string.update_allow) R.string.update_permission else R.string.update_install))
+                file != null -> model.launchInstaller = true
+                error != 0 || (found?.newer == true && found.url == null) -> {
+                    model.reset()
+                    model.checkVersion(installed)
                 }
-                error != 0 || (found?.newer == true && found.url == null) ->
-                    GlassTextButton({ model.reset(); model.checkVersion(installed) }) { Text(stringResource(R.string.retry)) }
-                found?.newer == true -> GlassTextButton({ model.download(found) }) { Text(stringResource(R.string.update_get)) }
-                else -> Unit
+                found?.newer == true -> model.download(found)
             }
-        },
-        dismissButton = { GlassTextButton(dismiss) { Text(stringResource(if (busy) R.string.update_cancel else R.string.close)) } })
+        }
+    }
+    FujiDialog(
+        onDismiss = dismiss,
+        title = stringResource(R.string.release_check),
+        dismissText = stringResource(if (busy) R.string.update_cancel else R.string.close),
+        confirmText = confirmText,
+        onConfirm = onConfirm,
+        confirmCloses = false,
+    ) {
+        Text(stringResource(R.string.release_current, installed), color = c.onSurfaceVariant, style = type(12, 18))
+        if (found?.newer == true) {
+            Text(stringResource(R.string.release_found, found.tag), color = c.onSurface, style = type(15, 21, medium = true))
+        }
+        when {
+            error != 0 -> Text(stringResource(error), color = if (error == R.string.update_allow) c.onSurfaceVariant else c.error, style = type(13, 20))
+            found == null -> Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
+                LightRing(Modifier.size(21.dp))
+                Text(stringResource(R.string.release_checking), Modifier.padding(start = 10.dp), color = c.onSurface, style = type(13, 20))
+            }
+            !found.newer -> Text(stringResource(R.string.release_latest, found.tag), color = c.onSurface, style = type(13, 20))
+            found.url == null -> Text(stringResource(R.string.update_missing), color = c.onSurfaceVariant, style = type(13, 20))
+            busy -> {
+                val (done, total) = model.bytes
+                val fraction = if (total > 0) done.toFloat() / total else null
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
+                    LightRing(Modifier.size(36.dp), fraction)
+                    val size = Formatter.formatShortFileSize(activity, done)
+                    val detail = if (total > 0) "${100 * done / total}% · $size / ${Formatter.formatShortFileSize(activity, total)}" else size
+                    Text(
+                        if (done == total && total > 0) stringResource(R.string.update_checking_file)
+                        else stringResource(R.string.update_progress, detail),
+                        Modifier.padding(start = 12.dp), color = c.onSurface, style = type(13, 20),
+                    )
+                }
+            }
+            file != null -> Text(stringResource(R.string.update_ready), color = c.onSurface, style = type(13, 20))
+            found.size > 0 -> Text(Formatter.formatShortFileSize(activity, found.size), color = c.onSurfaceVariant, style = type(12, 18))
+        }
+    }
 }

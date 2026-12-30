@@ -31,19 +31,19 @@ object MapLook {
     )
 
     private val day = Palette(
-        land = "#EEF1EA", town = "#E6E9ED", green = "#DCEFD3", water = "#9CC0F9", waterText = "#3E7BC4",
-        park = "#C3EBB4", wood = "#CBE6BF", building = "#DDE1E6", buildingEdge = "#DDE1E6",
-        road = "#FFFFFF", roadEdge = "#D9DDE2", major = "#FFFFFF", majorEdge = "#C5CCD5",
-        highway = "#BFCBDE", highwayEdge = "#97A8C3", text = "#3C4043", textMinor = "#70757A",
-        halo = "#FFFFFF", rail = "#C2C6CC", boundary = "#9AA0A6",
+        land = "#F4F1EA", town = "#ECE8DF", green = "#EAE4D8", water = "#D9D4C9", waterText = "#8A8479",
+        park = "#E6E0D3", wood = "#DED7C9", building = "#E9E4DA", buildingEdge = "#E9E4DA",
+        road = "#FAF8F3", roadEdge = "#DCD6CB", major = "#FAF8F3", majorEdge = "#CFC8BC",
+        highway = "#E1DACE", highwayEdge = "#C9C1B4", text = "#5A554D", textMinor = "#9A9489",
+        halo = "#FAF8F3", rail = "#CCC5B9", boundary = "#B8B0A3",
     )
 
     private val night = Palette(
-        land = "#1F2328", town = "#262B31", green = "#1F2A24", water = "#13253A", waterText = "#6F8CB0",
-        park = "#22362B", wood = "#203126", building = "#2C3239", buildingEdge = "#23282E",
-        road = "#3A4048", roadEdge = "#23282E", major = "#454C55", majorEdge = "#23282E",
-        highway = "#56637A", highwayEdge = "#2A3242", text = "#C4C7CC", textMinor = "#8E949B",
-        halo = "#1F2328", rail = "#4A5058", boundary = "#6B7178",
+        land = "#0C0C0D", town = "#151514", green = "#151613", water = "#1D1C1A", waterText = "#8A8479",
+        park = "#171814", wood = "#151613", building = "#1B1A18", buildingEdge = "#1B1A18",
+        road = "#2A2825", roadEdge = "#151514", major = "#34312D", majorEdge = "#151514",
+        highway = "#3B3631", highwayEdge = "#201E1B", text = "#D9D3C8", textMinor = "#8F887C",
+        halo = "#0C0C0D", rail = "#3A3631", boundary = "#5A554D",
     )
 
     /**

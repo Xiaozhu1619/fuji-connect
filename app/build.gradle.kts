@@ -14,8 +14,8 @@ android {
         applicationId = "com.fujisuper.transfer"
         minSdk = 29
         targetSdk = 35
-        versionCode = 70
-        versionName = "1.1.5"
+        versionCode = 77
+        versionName = "1.2.0"
         // Only the phone's ABI: MapLibre and the FFmpeg of NextLib ship native code for 4 ABIs each.
         ndk { abiFilters += listOf("arm64-v8a") }
     }

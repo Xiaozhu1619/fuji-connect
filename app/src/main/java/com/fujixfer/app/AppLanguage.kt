@@ -6,14 +6,9 @@ import android.content.Context
 import android.content.res.Configuration
 import android.os.Build
 import android.os.LocaleList
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.material3.*
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import java.util.Locale
 
 internal object AppLanguage {
@@ -50,18 +45,22 @@ internal object AppLanguage {
 
     @Composable
     fun Picker(activity: Activity, close: () -> Unit) {
-        AlertDialog(onDismissRequest = close, title = { Text(stringResource(R.string.sky_language)) },
-            text = {
-                Column {
-                    choices(activity).forEach { (code, name) ->
-                        Row(Modifier.fillMaxWidth()
-                            .clickable { close(); set(activity, code) }.padding(horizontal = 12.dp, vertical = 13.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            GlassChoice(current(activity) == code)
-                            Text(name, Modifier.padding(start = 16.dp))
+        FujiDialog(
+            onDismiss = close,
+            title = stringResource(R.string.sky_language),
+            dismissText = stringResource(R.string.cancel),
+        ) {
+            val dismiss = LocalFujiDismiss.current
+            Column {
+                choices(activity).forEach { (code, name) ->
+                    FujiOptionRow(name, current(activity) == code) {
+                        dismiss {
+                            close()
+                            set(activity, code)
                         }
                     }
                 }
-            }, confirmButton = { GlassTextButton(onClick = close) { Text(stringResource(R.string.cancel)) } })
+            }
+        }
     }
 }

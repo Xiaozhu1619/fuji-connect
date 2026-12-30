@@ -4,6 +4,8 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -98,15 +100,15 @@ private fun MonthPicker(months: List<String>, current: String, choose: (String) 
     var expanded by remember { mutableStateOf(false) }
     AlertDialog(onDismissRequest = close, title = {
         Box {
-            Row(Modifier.clip(CircleShape).clickable { expanded = true }.padding(8.dp),
+            Row(Modifier.clip(RoundedCornerShape(6.dp)).clickable { expanded = true }.padding(6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.calendar_year, year), style = type(22, 28, medium = true))
-                Icon(painterResource(R.drawable.ic_chevron_down), stringResource(R.string.calendar_year_pick), Modifier.size(22.dp))
+                Text(stringResource(R.string.calendar_year, year), style = type(18, 24, medium = true))
+                Icon(painterResource(R.drawable.ic_chevron_down), stringResource(R.string.calendar_year_pick), Modifier.size(18.dp))
             }
             DropdownMenu(expanded, { expanded = false }, modifier = Modifier.heightIn(max = 280.dp)) {
                 years.forEach { y ->
                     DropdownMenuItem(text = { Text(stringResource(R.string.calendar_year, y)) },
-                        trailingIcon = { if (year == y) Icon(painterResource(R.drawable.ic_check), null, tint = c.primary) },
+                        trailingIcon = { if (year == y) Icon(painterResource(R.drawable.ic_check), null, tint = c.onSurface) },
                         onClick = { year = y; expanded = false })
                 }
             }
@@ -120,29 +122,37 @@ private fun MonthPicker(months: List<String>, current: String, choose: (String) 
                         val key = year + number.toString().padStart(2, '0')
                         val available = key in months
                         val name = java.time.Month.of(number).getDisplayName(java.time.format.TextStyle.SHORT_STANDALONE, locale)
-                        Box(Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(14.dp))
-                            .background(if (key == current) c.primaryContainer else Color.Transparent)
+                        val shape = RoundedCornerShape(5.dp)
+                        Box(Modifier.weight(1f).height(44.dp).clip(shape)
+                            .background(if (key == current) c.onSurface else Color.Transparent)
+                            .then(if (key == current) Modifier else Modifier.border(1.dp, c.outlineVariant, shape))
                             .clickable(enabled = available, role = Role.Button) { choose(key) },
                             contentAlignment = Alignment.Center) {
                             Text(name, color = when {
                                 !available -> c.onSurface.copy(alpha = .26f)
-                                key == current -> c.onPrimaryContainer
+                                key == current -> c.surface
                                 else -> c.onSurface
-                            }, style = type(15, 20, medium = true))
+                            }, style = type(14, 19, medium = true))
                         }
                     }
                 }
             }
         }
-    }, confirmButton = { GlassTextButton(close) { Text(stringResource(R.string.cancel)) } })
+    }, confirmButton = { GlassTextButton(close) { Text(stringResource(R.string.cancel)) } },
+        shape = RoundedCornerShape(12.dp), containerColor = c.surfaceContainer)
 }
 
 @Composable
 private fun MonthArrow(next: Boolean, enabled: Boolean, click: () -> Unit) {
-    IconButton(onClick = click, enabled = enabled) {
+    val c = MaterialTheme.colorScheme
+    Box(
+        Modifier.size(36.dp).clip(RoundedCornerShape(6.dp)).clickable(enabled = enabled, role = Role.Button, onClick = click),
+        contentAlignment = Alignment.Center,
+    ) {
         Icon(painterResource(R.drawable.ic_chevron_right),
             stringResource(if (next) R.string.calendar_next else R.string.calendar_previous),
-            Modifier.size(22.dp).rotate(if (next) 0f else 180f))
+            Modifier.size(18.dp).rotate(if (next) 0f else 180f),
+            tint = if (enabled) c.onSurface else c.outlineVariant)
     }
 }
 
@@ -193,25 +203,26 @@ internal fun DateScreen(session: DateSession, onApply: (range: Pair<String, Stri
     }
 
     Column(Modifier.fillMaxSize()) {
-        // top bar: close, Azzera
-        Row(Modifier.fillMaxWidth().height(64.dp).padding(start = 4.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        // top bar: close, title, reset
+        Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 6.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             GlassIconButton(onClick = onClose) {
                 Icon(painterResource(R.drawable.ic_close), contentDescription = stringResource(R.string.close), tint = c.onSurface)
             }
-            Spacer(Modifier.weight(1f))
-            FujiButton(stringResource(R.string.reset), { set(null, null) }, kind = ButtonKind.Text, height = 40.dp)
+            Text(stringResource(R.string.date_taken), Modifier.weight(1f).padding(start = 2.dp), color = c.onSurface, style = type(19, 26, medium = true))
+            FujiButton(stringResource(R.string.reset), { set(null, null) }, kind = ButtonKind.Text, height = 40.dp, compact = true)
         }
 
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-            Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 12.dp)) {
-                Text(stringResource(R.string.date_taken), color = c.onSurfaceVariant, style = type(14, 20, medium = true))
+            Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 12.dp)) {
+                Text(stringResource(R.string.date_taken), color = c.onSurfaceVariant, style = type(11, 16))
                 Text(
                     when {
                         lo == null -> stringResource(R.string.date_pick_days)
                         hi == lo -> short(ctx, lo)
                         else -> short(ctx, lo) + " – " + short(ctx, hi!!)
                     },
-                    color = c.onSurface, style = type(21, 29, medium = true),
+                    Modifier.padding(top = 2.dp),
+                    color = c.onSurface, style = type(25, 34, medium = true),
                 )
             }
 
@@ -219,8 +230,8 @@ internal fun DateScreen(session: DateSession, onApply: (range: Pair<String, Stri
                 Text(stringResource(R.string.calendar_empty), Modifier.padding(24.dp), color = c.onSurfaceVariant)
             } else {
                 Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
                     for ((label, range) in presets) {
                         val on = lo == range.first && hi == range.second
@@ -239,47 +250,50 @@ internal fun DateScreen(session: DateSession, onApply: (range: Pair<String, Stri
                     val calendar = Calendar.getInstance().apply { clear(); set(year, m, 1) }
                     SimpleDateFormat(android.text.format.DateFormat.getBestDateTimePattern(locale, "yMMMM"), locale).format(calendar.time)
                 }
-                Column(Modifier.padding(horizontal = 12.dp).clip(RoundedCornerShape(22.dp)).background(c.surfaceContainer).padding(6.dp)) {
+                Column(Modifier.padding(horizontal = 14.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Row(Modifier.weight(1f).heightIn(min = 48.dp).clip(CircleShape)
-                            .clickable(role = Role.Button) { picker = true }.padding(start = 12.dp),
+                        Row(Modifier.weight(1f).heightIn(min = 48.dp)
+                            .clickable(role = Role.Button) { picker = true }.padding(start = 4.dp),
                             verticalAlignment = Alignment.CenterVertically) {
-                            Text(title, color = c.onSurface, style = type(18, 24, medium = true))
-                            Icon(painterResource(R.drawable.ic_chevron_down), stringResource(R.string.calendar_pick), Modifier.size(20.dp), tint = c.primary)
+                            Text(title, color = c.onSurface, style = type(17, 24, medium = true))
+                            Icon(painterResource(R.drawable.ic_chevron_down), stringResource(R.string.calendar_pick), Modifier.padding(start = 4.dp).size(17.dp), tint = c.onSurfaceVariant)
                         }
                         MonthArrow(false, index > 0) { month = months[index - 1] }
+                        Spacer(Modifier.width(6.dp))
                         MonthArrow(true, index < months.lastIndex) { month = months[index + 1] }
                     }
-                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp)) {
                         val weekdays = remember(locale) {
                             java.time.DayOfWeek.values().map { it.getDisplayName(java.time.format.TextStyle.NARROW_STANDALONE, locale) }
                         }
                         for (w in weekdays) {
-                            Text(w, Modifier.weight(1f), color = c.onSurfaceVariant, textAlign = TextAlign.Center, style = type(12, 16, medium = true))
+                            Text(w, Modifier.weight(1f), color = c.onSurfaceVariant, textAlign = TextAlign.Center, style = type(11, 15))
                         }
                     }
                     MonthBlock(year, m, counts, today, lo, hi, ::pick)
-                    GlassTextButton(onClick = {
-                        dates.range(month + "01", month + "31")?.let { (a, b) -> set(a, b.takeIf { it != a }) }
-                    }) { Text(stringResource(R.string.calendar_whole)) }
+                    Box(Modifier.padding(top = 2.dp)) {
+                        GlassTextButton(onClick = {
+                            dates.range(month + "01", month + "31")?.let { (a, b) -> set(a, b.takeIf { it != a }) }
+                        }) { Text(stringResource(R.string.calendar_whole)) }
+                    }
                 }
             }
         }
         Box(Modifier.fillMaxWidth()) {
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                    .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(c.surfaceContainer)
-                    .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 24.dp),
+                    .background(c.surfaceContainer).padding(start = 18.dp, top = 12.dp, end = 18.dp, bottom = 18.dp),
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(6.dp).clip(CircleShape).background(c.primary))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(c.outlineVariant))
+                Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(5.dp).clip(CircleShape).background(c.error))
                     Text(
-                        stringResource(R.string.date_days_with_photos), Modifier.weight(1f).padding(start = 8.dp),
-                        color = c.onSurfaceVariant, style = type(14, 20),
+                        stringResource(R.string.date_days_with_photos), Modifier.weight(1f).padding(start = 7.dp),
+                        color = c.onSurfaceVariant, style = type(11, 16),
                     )
                     Text(
                         if (lo == null) "" else pluralStringResource(R.plurals.n_photos, count, count) + (if (days > 1) stringResource(R.string.in_n_days, days) else ""),
-                        color = c.onSurface, style = type(14, 20, medium = true),
+                        color = c.onSurface, style = type(12, 17, medium = true),
                     )
                 }
                 FujiButton(
@@ -292,8 +306,8 @@ internal fun DateScreen(session: DateSession, onApply: (range: Pair<String, Stri
                         if (lo == null || hi == null) onApply(null, "")
                         else onApply(lo to hi, if (lo == hi) short(ctx, lo) else short(ctx, lo) + " – " + short(ctx, hi))
                     },
-                    Modifier.padding(top = 12.dp).fillMaxWidth(),
-                    kind = ButtonKind.Filled, enabled = lo == null || count > 0,
+                    Modifier.padding(top = 9.dp).fillMaxWidth(),
+                    kind = ButtonKind.Filled, enabled = lo == null || count > 0, height = 48.dp,
                 )
             }
         }
@@ -341,36 +355,32 @@ private fun DayCell(
     val desc = "$n, " + (if (photos > 0) pluralStringResource(R.plurals.n_photos, photos, photos) else stringResource(R.string.no_photos)) +
         (if (isToday) ", " + stringResource(R.string.today_lower) else "")
     Box(
-        modifier.height(46.dp).semantics { contentDescription = desc }
+        modifier.height(44.dp).semantics { contentDescription = desc }
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, enabled = photos > 0, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.fillMaxSize()) {
             val cx = size.width / 2
             val cy = size.height / 2
-            val r = 20.dp.toPx()
+            val r = 18.5.dp.toPx()
             if (ranged && inRange) {
                 if (key != lo) drawRect(c.secondaryContainer, Offset(0f, cy - r), Size(cx, 2 * r))
                 if (key != hi) drawRect(c.secondaryContainer, Offset(cx, cy - r), Size(size.width - cx, 2 * r))
             }
+            if (edge) drawCircle(c.onSurface, r, Offset(cx, cy))
             if (!edge && isToday && photos > 0) {
-                drawCircle(c.primary, r - 0.5.dp.toPx(), Offset(cx, cy), style = Stroke(1.dp.toPx()))
+                drawCircle(c.outline, r - 0.5.dp.toPx(), Offset(cx, cy), style = Stroke(1.dp.toPx()))
             }
-            if (photos > 0) drawCircle(if (edge) c.onPrimary else c.primary, 2.dp.toPx(), Offset(cx, cy + 9.dp.toPx()))
-        }
-        if (edge) {
-            Box(Modifier.size(40.dp).glass(tone = Glass.Bright))
-            if (photos > 0) Box(Modifier.padding(top = 18.dp).size(4.dp).background(c.onPrimary, androidx.compose.foundation.shape.CircleShape))
+            if (photos > 0) drawCircle(if (edge) c.surface else c.error, 1.8.dp.toPx(), Offset(cx, cy + 11.dp.toPx()))
         }
         Text(
             n.toString(),
             color = when {
                 photos == 0 -> c.onSurface.copy(alpha = .28f)
-                edge -> c.onPrimary
-                inRange -> c.onSecondaryContainer
+                edge -> c.surface
                 else -> c.onSurface
             },
-            style = TextStyle(fontFamily = MaterialTheme.typography.bodyMedium.fontFamily, fontSize = 14.sp, fontWeight = if (edge || isToday) FontWeight.Medium else FontWeight.Normal),
+            style = TextStyle(fontFamily = MaterialTheme.typography.bodyMedium.fontFamily, fontSize = 13.sp, fontWeight = if (edge || isToday) FontWeight.SemiBold else FontWeight.Normal),
         )
     }
 }
