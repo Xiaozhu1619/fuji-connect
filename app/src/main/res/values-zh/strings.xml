@@ -1,5 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+
+    <string name="camera_delete">删除相机内的照片</string>
+    <string name="camera_delete_hint">仅 USB 连接支持删除相机照片。相册加载完成后，长按可单选或多选，确认后永久删除。</string>
+    <string name="camera_delete_title">从相机存储卡删除 %1$d 张照片？</string>
+    <string name="camera_delete_warning">删除后无法撤销。请确认原件已备份，手机上的副本不受影响。</string>
+    <string name="camera_delete_confirm">永久删除</string>
+    <string name="camera_delete_progress">正在删除照片，已完成 %1$d / %2$d</string>
+    <string name="camera_delete_stop">停止删除</string>
+    <string name="camera_delete_stopped">删除已停止。</string>
+    <string name="camera_delete_done">已从相机删除 %1$d / %2$d 张照片</string>
+    <string name="camera_delete_unsupported">当前相机或连接模式不支持删除照片。</string>
+    <string name="camera_delete_protected">当前照片受保护或存储卡只读，已停止删除。</string>
+    <string name="camera_delete_refused">相机拒绝了请求。请检查机身提示和存储卡的写保护开关。</string>
+    <string name="camera_delete_stale">无法核对当前连接、卡槽或照片信息。请重新连接并选择照片。</string>
+    <string name="camera_delete_unknown">无法确认删除结果，已停止操作。请在相机上核对照片，再重新连接刷新相册。</string>
     <string name="app_name">富士互联</string>
     <string name="not_downloaded">未下载</string>
     <string name="release_about">关于</string>
@@ -253,7 +268,7 @@
     <string name="ex_no_pairing_camera">未发现正在配对的相机。请在相机蓝牙设置中选择“配对注册”后重试。</string>
     <string name="ex_no_wifi">尚未连接 Wi-Fi，请连接相机热点或输入网络名称。</string>
     <string name="ex_save_failed">保存失败，%1$s</string>
-    <string name="ex_usb_mass_storage">相机正处于读卡器模式，请更改相机 USB 模式。</string>
+    <string name="ex_usb_mass_storage">手机只识别到 USB 存储设备。请在相机上选择支持 PTP 的连接模式。</string>
     <string name="ex_usb_missing">未找到 USB 设备</string>
     <string name="ex_wifi_lost">相机 Wi-Fi 已断开</string>
     <string name="ex_wifi_timeout">加入相机网络超时</string>
@@ -433,9 +448,14 @@
     <string name="typ_usually">通常需要 %1$d 秒</string>
     <string name="usb_connected">已接入 %1$s</string>
     <string name="usb_denied">USB 权限被拒绝</string>
-    <string name="usb_hint">请选择 PTP 或联机拍摄模式，退出读卡器模式后允许系统访问相机。</string>
+    <string name="usb_hint">X-T5 请选「USB 读卡器」，开启 USB 通信。相机开机后接入数据线，并允许应用访问相机。</string>
+    <string name="usb_compat">USB 兼容模式</string>
+    <string name="usb_compat_hint">分小块读取数据，连接失败时自动切换握手方式。下次 USB 连接生效。</string>
+    <string name="usb_read_error">已识别相机，但无法读取相机响应。请确认相机开启了 USB 通信，并关闭其他相机应用。</string>
+    <string name="usb_write_error">已识别相机，但无法发送 USB 指令。请检查数据线和相机连接模式。</string>
+    <string name="usb_mode_tip">X-T5 请选择「USB 读卡器」，USB 电源/通讯设置选「电源关/通信开」。</string>
     <string name="usb_none">未接入相机</string>
-    <string name="usb_not_found">未找到 USB 相机，请连接数据线并选择 PTP 或联机拍摄模式。</string>
+    <string name="usb_not_found">未找到 USB 相机。请开启相机并连接数据线，确认手机支持 OTG。</string>
     <string name="usb_plug">连接数据线</string>
     <string name="video_download">下载视频</string>
     <string name="video_retry">继续尝试</string>

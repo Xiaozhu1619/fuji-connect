@@ -102,14 +102,49 @@ final class ObjectLister {
                                     Tuning batch) throws IOException {
         FujiWifi fuji = s.fujiWifi();
         if (fuji != null) return listFujiWifi(s, fuji, known == null ? new TreeMap<>() : known, sink, realSizes, batch);
+        List<Long> stores = s.getStorageIds();
         List<ObjectInfo> out = new ArrayList<>();
-        for (long storage : s.getStorageIds()) {
+        int cards = 1;
+        for (long storage : stores) {
+            List<ObjectInfo> objects = new ArrayList<>();
             for (long handle : s.getObjectHandles(storage)) {
                 ObjectInfo info = s.getObjectInfo(handle);
-                if (!info.isFolder()) out.add(info);
+                if (info.isFolder()) s.traceUsbFolder(info);
+                objects.add(info);
+            }
+            cards = Math.max(cards, appendUsbFiles(objects, stores.indexOf(storage) == 1 ? 2 : 1, out));
+        }
+        s.usbCards(cards);
+        return out;
+    }
+
+    // X-T bodies can expose SLOT 1/DCIM and SLOT 2/DCIM under a single logical storage.
+    // Folder order is arbitrary. Keep USB handles untouched, including their high bits.
+    static int appendUsbFiles(List<ObjectInfo> objects, int storageSlot, List<ObjectInfo> files) {
+        Map<Long, ObjectInfo> dirs = new java.util.HashMap<>();
+        Map<Long, Integer> slots = new java.util.HashMap<>();
+        int count = storageSlot;
+        for (ObjectInfo o : objects) {
+            if (!o.isFolder()) continue;
+            dirs.put(o.handle, o);
+            String name = o.filename.toUpperCase(java.util.Locale.ROOT).replaceAll("[ _-]", "");
+            if (name.matches("(SLOT|CARD|SD|SDCARD)0?[12]")) {
+                int slot = name.endsWith("2") ? 2 : 1;
+                slots.put(o.handle, slot);
+                count = Math.max(count, slot);
             }
         }
-        return out;
+        for (ObjectInfo o : objects) {
+            if (o.isFolder()) continue;
+            long parent = o.parentHandle;
+            for (int depth = 0; depth < 32 && !slots.containsKey(parent); depth++) {
+                ObjectInfo dir = dirs.get(parent);
+                if (dir == null || parent == dir.parentHandle) break;
+                parent = dir.parentHandle;
+            }
+            files.add(o.onUsbCard(slots.getOrDefault(parent, storageSlot)));
+        }
+        return count;
     }
 
     /**

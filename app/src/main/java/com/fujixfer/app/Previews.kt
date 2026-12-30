@@ -14,9 +14,11 @@ import java.security.MessageDigest
 object Previews {
     private const val KEEP = 80
     @Volatile private var dir: File? = null
+    @Volatile private var usbDir: File? = null
 
     fun init(context: Context) {
         if (dir == null) dir = File(context.cacheDir, "preview").apply { mkdirs() }
+        if (usbDir == null) usbDir = File(context.cacheDir, "usb-preview").apply { mkdirs() }
     }
 
     fun key(i: ObjectInfo) = Thumbs.key(i)
@@ -40,21 +42,21 @@ object Previews {
                 tmp.delete()
                 return null
             }
-            trim()
+            trim(f.parentFile, if (i.usbSlot > 0) 160 else KEEP)
             f
         } catch (e: Exception) {
             null // the cache is best effort
         }
     }
 
-    private fun trim() {
+    private fun trim(dir: File?, limit: Int) {
         val all = dir?.listFiles { f -> f.name.endsWith(".jpg") } ?: return
-        if (all.size <= KEEP) return
-        all.sortedBy { it.lastModified() }.take(all.size - KEEP).forEach { it.delete() }
+        if (all.size <= limit) return
+        all.sortedBy { it.lastModified() }.take(all.size - limit).forEach { it.delete() }
     }
 
     private fun fileFor(i: ObjectInfo): File? {
-        val d = dir ?: return null
+        val d = (if (i.usbSlot > 0) usbDir else dir) ?: return null
         val h = MessageDigest.getInstance("SHA-1").digest(key(i).toByteArray()).joinToString("") { "%02x".format(it) }
         return File(d, "$h.jpg")
     }

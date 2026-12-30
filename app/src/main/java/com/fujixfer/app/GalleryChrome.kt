@@ -263,6 +263,7 @@ data class GalleryBottomUi(
     val selTitle: String = "",
     val selInfo: String = "",
     val canDownload: Boolean = false,
+    val canDelete: Boolean = false,
     /** A tip above the selection bar ("Tieni premuto e trascina…"), empty = none. */
     val hint: String = "",
     /** The camera is not there yet: "Scarica" queues the files for when it is (clock instead of the arrow). */
@@ -272,7 +273,7 @@ data class GalleryBottomUi(
 @Composable
 fun GalleryBottom(
     ui: GalleryBottomUi, onStrip: () -> Unit, onDownload: () -> Unit,
-    onClear: () -> Unit = {},
+    onDelete: () -> Unit, onClear: () -> Unit = {},
 ) {
     val c = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth()) {
@@ -309,6 +310,11 @@ fun GalleryBottom(
                 Column(Modifier.weight(1f).padding(end = 8.dp)) {
                     Text(ui.selTitle, color = c.onSurface, style = type(15, 20, medium = true), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(ui.selInfo, color = c.onSurfaceVariant, style = type(12, 18), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (ui.canDelete) {
+                    GlassIconButton(onClick = onDelete) {
+                        Icon(painterResource(R.drawable.ic_delete), stringResource(R.string.camera_delete), tint = c.error)
+                    }
                 }
                 FujiButton(stringResource(if (ui.later) R.string.tile_queue else R.string.download_title), onDownload,
                     modifier = Modifier.fillMaxHeight().padding(vertical = 2.dp), kind = ButtonKind.Filled,

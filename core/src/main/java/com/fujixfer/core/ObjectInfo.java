@@ -12,9 +12,17 @@ public final class ObjectInfo {
     public final String captureDate;
     public final long width;
     public final long height;
+    public final long parentHandle;
+    /** USB directory/storage membership. Zero retains Wi-Fi's original handle convention. */
+    public final int usbSlot;
 
     public ObjectInfo(long handle, long storageId, int format, long size, String filename,
                       String captureDate, long width, long height) {
+        this(handle, storageId, format, size, filename, captureDate, width, height, 0, 0);
+    }
+
+    ObjectInfo(long handle, long storageId, int format, long size, String filename,
+               String captureDate, long width, long height, long parentHandle, int usbSlot) {
         this.handle = handle;
         this.storageId = storageId;
         this.format = format;
@@ -23,14 +31,29 @@ public final class ObjectInfo {
         this.captureDate = captureDate;
         this.width = width;
         this.height = height;
+        this.parentHandle = parentHandle;
+        this.usbSlot = usbSlot;
+    }
+
+    ObjectInfo onUsbCard(int slot) {
+        return new ObjectInfo(handle, storageId, format, size, filename, captureDate, width, height, parentHandle, slot);
+    }
+
+    public String downloadKey() {
+        String prefix = usbSlot > 0 ? "usb:" + storageId + ":" + usbSlot + ":" : "";
+        return prefix + filename + "|" + captureDate;
+    }
+
+    public int cardSlot() {
+        return usbSlot > 0 ? usbSlot : (handle & FujiWifi.SLOT_2_FLAG) != 0 ? 2 : 1;
     }
 
     public ObjectInfo withHandle(long newHandle) {
-        return new ObjectInfo(newHandle, storageId, format, size, filename, captureDate, width, height);
+        return new ObjectInfo(newHandle, storageId, format, size, filename, captureDate, width, height, parentHandle, usbSlot);
     }
 
     public ObjectInfo withSize(long newSize) {
-        return new ObjectInfo(handle, storageId, format, newSize, filename, captureDate, width, height);
+        return new ObjectInfo(handle, storageId, format, newSize, filename, captureDate, width, height, parentHandle, usbSlot);
     }
 
     /** Same file as seen by the camera (size 0xFFFFFFFF in PTP means "4 GiB or more"). */
@@ -42,6 +65,19 @@ public final class ObjectInfo {
 
     public boolean isFolder() {
         return format == Ptp.OFC_ASSOCIATION;
+    }
+
+    /** Only individual stills with enough identity to compare against a fresh ObjectInfo. */
+    public boolean isDeletablePhoto() {
+        if (isFolder() || handle <= 0 || handle >= 0xFFFFFFFFL || captureDate.trim().isEmpty()) return false;
+        int dot = filename.lastIndexOf('.');
+        if (dot <= 0) return false;
+        switch (filename.substring(dot + 1).toLowerCase(java.util.Locale.ROOT)) {
+            case "jpg": case "jpeg": case "heif": case "heic": case "hif":
+            case "raf": case "dng": case "nef": case "cr2": case "cr3": case "arw":
+                return true;
+            default: return false;
+        }
     }
 
     public boolean sizeOverflow() {

@@ -610,6 +610,54 @@ public final class TransferEngine {
         return !Boolean.FALSE.equals(listRealSizes[0]);
     }
 
+    public enum DeleteResult { DELETED, STALE, PROTECTED, UNSUPPORTED, BUSY, REFUSED, UNKNOWN, STOPPED }
+
+    /** Preflight the entire selection, then verify each file again immediately before the write.
+     * Highest handle first for cameras that renumber later objects. Never retry an uncertain write. */
+    public DeleteResult deleteUsbPhotos(List<ObjectInfo> selection, java.util.function.BooleanSupplier stop,
+                                        java.util.function.Consumer<ObjectInfo> confirmed) throws IOException {
+        List<ObjectInfo> photos = new java.util.ArrayList<>(selection);
+        if (photos.isEmpty()) return DeleteResult.STALE;
+        java.util.Set<Long> handles = new java.util.HashSet<>();
+        for (ObjectInfo i : photos) {
+            if (i.usbSlot == 0 || !i.isDeletablePhoto() || !handles.add(i.handle)) return DeleteResult.STALE;
+        }
+        photos.sort((a, b) -> Long.compare(b.handle, a.handle));
+        for (ObjectInfo photo : photos) {
+            if (stop.getAsBoolean()) return DeleteResult.STOPPED;
+            DeleteResult result = deletePhoto(photo, stop);
+            if (result == DeleteResult.STALE && stop.getAsBoolean()) return DeleteResult.STOPPED;
+            if (result != DeleteResult.DELETED) return result;
+            confirmed.accept(photo);
+        }
+        return DeleteResult.DELETED;
+    }
+
+    /** One attempt on the session that produced the list. Never reconnect or relocate a destructive request. */
+    synchronized DeleteResult deletePhoto(ObjectInfo expected, java.util.function.BooleanSupplier cancelled)
+            throws IOException {
+        PtpSession s = session;
+        if (readsStopped || s == null || generation != listedGeneration || !s.isOpen()
+                || !expected.isDeletablePhoto() || cancelled.getAsBoolean()) return DeleteResult.STALE;
+        if (s.fujiWifi() != null || expected.usbSlot == 0) return DeleteResult.UNSUPPORTED;
+        if (!s.supports(Ptp.OC_DELETE_OBJECT, true)) return DeleteResult.UNSUPPORTED;
+        sizedGeneration = -1;
+        try {
+            return s.deletePhoto(expected, () -> readsStopped || cancelled.getAsBoolean());
+        } catch (PtpResponseException e) {
+            switch (e.getResponseCode()) {
+                case Ptp.RC_OBJECT_WRITE_PROTECTED:
+                case Ptp.RC_STORE_READ_ONLY: return DeleteResult.PROTECTED;
+                case Ptp.RC_OPERATION_NOT_SUPPORTED: return DeleteResult.UNSUPPORTED;
+                case Ptp.RC_INVALID_OBJECT_HANDLE: return DeleteResult.STALE;
+                case Ptp.RC_DEVICE_BUSY: return DeleteResult.BUSY;
+                case Ptp.RC_ACCESS_DENIED:
+                case Ptp.RC_PARAMETER_NOT_SUPPORTED: return DeleteResult.REFUSED;
+                default: return e.getOpcode() == Ptp.OC_DELETE_OBJECT ? DeleteResult.UNKNOWN : DeleteResult.REFUSED;
+            }
+        }
+    }
+
     /** The object with its real size (one GetObjectInfo in real-size mode on Fuji Wi-Fi; as is elsewhere). */
     public ObjectInfo withRealSize(ObjectInfo info) throws IOException {
         if (listedWithRealSizes()) return info;
@@ -631,6 +679,7 @@ public final class TransferEngine {
     private ObjectInfo realSizeOnFujiWifi(ObjectInfo info) throws IOException {
         IOException last = null;
         for (int attempt = 1; attempt <= options.maxAttemptsWithoutProgress; attempt++) {
+            if (info.usbSlot > 0 && readsStopped) throw new CancelledException();
             try {
                 PtpSession s = session();
                 FujiWifi fuji = s.fujiWifi();
@@ -663,6 +712,44 @@ public final class TransferEngine {
         }
     }
 
+    /** Resolve a USB media request on a live gallery session. */
+    public ObjectInfo usbMediaInfo(ObjectInfo info) throws IOException {
+        if (info.usbSlot == 0 || readsStopped || session == null || session.fujiWifi() != null)
+            throw new IOException("USB gallery is no longer active");
+        return locate(info);
+    }
+
+    /** Only for a JPEG/HEIF without a usable embedded preview. Finish each PTP transaction before
+     * releasing the pipe to a new viewport. Never reconnect for a discarded background request. */
+    public boolean readUsbPreview(ObjectInfo item, OutputStream out, java.util.function.BooleanSupplier cancel)
+            throws IOException {
+        if (cancel.getAsBoolean() || item.size <= 0 || item.size > 48L * 1024 * 1024) return false;
+        ObjectInfo current = usbMediaInfo(item);
+        PtpSession s = session();
+        if (s.supports(Ptp.OC_GET_PARTIAL_OBJECT, true)) {
+            java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream(1024 * 1024);
+            long offset = 0;
+            while (offset < current.size) {
+                if (readsStopped || cancel.getAsBoolean()) return false;
+                int count = (int) Math.min(current.size - offset, 1024 * 1024);
+                buf.reset();
+                try {
+                    s.getPartialObject(current.handle, offset, count, buf);
+                } catch (PtpResponseException e) {
+                    if (offset != 0 || e.getResponseCode() != Ptp.RC_OPERATION_NOT_SUPPORTED) throw e;
+                    break;
+                }
+                if (buf.size() <= 0 || buf.size() > count) throw new IOException("Invalid photo range");
+                buf.writeTo(out);
+                offset += buf.size();
+            }
+            if (offset == current.size) return true;
+        }
+        if (readsStopped || cancel.getAsBoolean()) return false;
+        s.getObject(current.handle, out);
+        return true;
+    }
+
     /** Handle valid in the current session; cheap when the session is the one that produced the listing. */
     private ObjectInfo locate(ObjectInfo info) throws IOException {
         session();
@@ -676,6 +763,7 @@ public final class TransferEngine {
     }
 
     private static String identity(ObjectInfo i) {
+        if (i.usbSlot > 0) return "usb|" + i.usbSlot + "|" + i.storageId + "|" + i.filename + "|" + i.captureDate;
         return (i.handle & FujiWifi.SLOT_2_FLAG) + "|" + i.filename + "|" + i.captureDate;
     }
 
@@ -683,6 +771,7 @@ public final class TransferEngine {
     private ObjectInfo resolveLargeSize(ObjectInfo info) throws IOException {
         IOException last = null;
         for (int attempt = 1; attempt <= options.maxAttemptsWithoutProgress; attempt++) {
+            if (info.usbSlot > 0 && readsStopped) throw new CancelledException();
             try {
                 return info.withSize(session().getObjectSize64(info.handle));
             } catch (IOException e) {
@@ -696,6 +785,7 @@ public final class TransferEngine {
 
     private int noteFailure(ObjectInfo info, long have, long lastProgress, int failures, IOException e, Listener l)
             throws IOException {
+        if (info.usbSlot > 0 && readsStopped) throw new CancelledException();
         failures = have > lastProgress ? 1 : failures + 1; // progress resets the counter
         if (failures > options.maxAttemptsWithoutProgress) {
             throw new IOException("Giving up on " + info.filename + " after " + (failures - 1)
@@ -752,7 +842,8 @@ public final class TransferEngine {
         if (fuji != null) fuji.beginRealSizes();
         try {
             ObjectInfo now = s.getObjectInfo(info.handle);
-            if (now.sameFileAs(info)) return now.handle == info.handle ? info : info.withHandle(now.handle);
+            if (now.sameFileAs(info) && (info.usbSlot == 0 ||
+                    (info.storageId == now.storageId && info.parentHandle == now.parentHandle))) return now.handle == info.handle ? info : info.withHandle(now.handle);
         } catch (PtpResponseException e) {
             if (e.getResponseCode() != Ptp.RC_INVALID_OBJECT_HANDLE) throw e;
         }
@@ -763,7 +854,7 @@ public final class TransferEngine {
         remap = map;
         remapGeneration = generation; // later lookups in this session skip the re-listing
         for (ObjectInfo candidate : all) {
-            if ((candidate.handle & FujiWifi.SLOT_2_FLAG) == (info.handle & FujiWifi.SLOT_2_FLAG)
+            if (candidate.cardSlot() == info.cardSlot() && (info.usbSlot == 0 || info.storageId == candidate.storageId)
                     && candidate.sameFileAs(info)) return info.withHandle(candidate.handle);
         }
         throw new IOException(info.filename + " is no longer on the camera");

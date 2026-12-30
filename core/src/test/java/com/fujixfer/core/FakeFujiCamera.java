@@ -19,6 +19,7 @@ final class FakeFujiCamera implements Closeable {
         final byte[] data;
         final int format;
         final long reportedSize;
+        volatile boolean protectedPhoto;
 
         /** Total size when the object is virtual (generated on the fly, no memory); 0 for real data. */
         long virtualSize = 0;
@@ -97,6 +98,11 @@ final class FakeFujiCamera implements Closeable {
     final AtomicInteger thumbCalls = new AtomicInteger();
     final AtomicInteger extThumbCalls = new AtomicInteger();
     final AtomicInteger handleListings = new AtomicInteger();
+    final AtomicInteger deleteCalls = new AtomicInteger();
+    volatile int deleteResponse = Ptp.RC_OPERATION_NOT_SUPPORTED;
+    volatile boolean ignoreDelete;
+    volatile boolean dropDeleteReply;
+    volatile long[] deleteParams;
 
     // ---- Fuji Wi-Fi behaviour (what fudge and XApp do; see FujiWifi). plainPtp = old generic PTP fake.
     volatile boolean plainPtp = false;
@@ -438,6 +444,22 @@ final class FakeFujiCamera implements Closeable {
                 }
 
                 switch (op) {
+                    case Ptp.OC_DELETE_OBJECT: {
+                        deleteCalls.incrementAndGet();
+                        deleteParams = p;
+                        int rc = deleteResponse;
+                        if (rc == Ptp.RC_OK && !ignoreDelete) {
+                            int i = indexOf(p[0], connIdx);
+                            if (i < 0) rc = Ptp.RC_INVALID_OBJECT_HANDLE;
+                            else activeObjects().remove(i);
+                        }
+                        if (dropDeleteReply) {
+                            s.close();
+                            return;
+                        }
+                        respond(out, tid, rc);
+                        break;
+                    }
                     case Ptp.OC_FUJI_GET_IMPORT_FOLDERS:
                         sendData(out, tid, op, new byte[0]);
                         respond(out, tid, Ptp.RC_OK);
@@ -658,6 +680,7 @@ final class FakeFujiCamera implements Closeable {
         byte[] b = new byte[52 + name.length + date.length + 2];
         Ptp.putU32(b, 0, 0x00010001L);
         Ptp.putU16(b, 4, o.format);
+        Ptp.putU16(b, 6, o.protectedPhoto ? 1 : 0);
         Ptp.putU32(b, 8, sizeOverride >= 0 ? sizeOverride : o.reportedSize);
         Ptp.putU32(b, 26, 6000);
         Ptp.putU32(b, 30, 4000);

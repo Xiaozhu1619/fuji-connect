@@ -349,7 +349,7 @@ private fun UsbBody(ui: ConnectUi) {
         HeroCircle(R.drawable.ic_usb)
         Text(stringResource(R.string.usb_plug), Modifier.padding(top = 16.dp), color = c.onSurface, style = type(24, 30))
         Text(
-            stringResource(R.string.usb_hint),
+            stringResource(R.string.usb_hint) + "\n\n" + stringResource(R.string.camera_delete_hint),
             Modifier.padding(top = 12.dp), color = c.onSurfaceVariant, textAlign = TextAlign.Center, style = type(14, 20),
         )
         val tag = RoundedCornerShape(8.dp)
@@ -452,6 +452,8 @@ fun errorUiFor(ctx: android.content.Context, detail: String, log: String): Error
     // Only the display copy is localized. Copying diagnostics still includes the original exception.
     val m = detail.trim().lowercase()
     val msg = when {
+        "usb bulk-in" in m -> s(R.string.usb_read_error)
+        "usb bulk-out" in m -> s(R.string.usb_write_error)
         has(m, "accesso alle foto", "access to the photos", "access to photos") -> s(R.string.sky_access)
         has(m, "devicebusy", "device busy") -> s(R.string.sky_busy)
         has(m, "nome della rete") -> s(R.string.sky_ssid)
@@ -483,6 +485,7 @@ fun errorUiFor(ctx: android.content.Context, detail: String, log: String): Error
         has(m, "usb", "bulk") -> ErrorUi(
             s(R.string.err_usb_title), msg, R.drawable.ic_usb,
             listOf(
+                R.drawable.ic_camera to s(R.string.usb_mode_tip),
                 R.drawable.ic_usb to s(R.string.tip_usb_replug),
                 R.drawable.ic_phone to s(R.string.tip_usb_allow),
             ),

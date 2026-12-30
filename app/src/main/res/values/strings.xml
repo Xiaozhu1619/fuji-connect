@@ -1,6 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Source language (English). Translations: values-<language>/strings.xml, e.g. with Weblate. -->
 <resources>
+
+    <string name="camera_delete">Delete photos from camera</string>
+    <string name="camera_delete_hint">Only USB supports deleting photos from the camera. Once the gallery loads, press and hold to select one or more photos. Deletion is permanent.</string>
+    <string name="camera_delete_title">Delete selected photos from the camera card (%1$d)?</string>
+    <string name="camera_delete_warning">This cannot be undone. Check your backup first. Copies on your phone will stay intact.</string>
+    <string name="camera_delete_confirm">Delete permanently</string>
+    <string name="camera_delete_progress">Deleting photos  %1$d / %2$d</string>
+    <string name="camera_delete_stop">Stop deleting</string>
+    <string name="camera_delete_stopped">Deletion stopped.</string>
+    <string name="camera_delete_done">Deleted %1$d of %2$d photos from the camera</string>
+    <string name="camera_delete_unsupported">This camera or connection mode does not support deleting photos.</string>
+    <string name="camera_delete_protected">Stopped because the current photo is protected or the card is read-only.</string>
+    <string name="camera_delete_refused">The camera refused the request. Check the camera display and the write protection switch on the card.</string>
+    <string name="camera_delete_stale">Could not verify the session, card or photo. Reconnect and select the photos again.</string>
+    <string name="camera_delete_unknown">Could not confirm the result. Check the photo on the camera, then reconnect to refresh the gallery.</string>
     <string name="sky_access">The camera has not granted access to photos. Check its screen for a prompt.</string>
     <string name="sky_busy">The camera is busy. Wait for it to finish and try again.</string>
     <string name="sky_wifi_start">The camera did not start its Wi-Fi hotspot.</string>
@@ -198,7 +213,7 @@
     <string name="ex_no_pairing_camera">No camera in pairing mode. On the camera open the Bluetooth settings and choose “Pairing registration”, then try again.</string>
     <string name="ex_no_wifi">No Wi-Fi network is active. Join the camera\'s Wi-Fi with the phone or enter its name.</string>
     <string name="ex_save_failed">Saving failed: %1$s</string>
-    <string name="ex_usb_mass_storage">The camera is in card reader (mass storage) mode. Change the USB mode on the camera.</string>
+    <string name="ex_usb_mass_storage">Only USB mass storage was detected. Choose a camera mode that supports PTP.</string>
     <string name="ex_usb_missing">USB device not found</string>
     <string name="ex_wifi_lost">Lost the camera\'s Wi-Fi network</string>
     <string name="ex_wifi_timeout">Timed out joining the camera\'s Wi-Fi network</string>
@@ -476,9 +491,14 @@
     <string name="typ_usually">usually %1$d s in all</string>
     <string name="usb_connected">Plugged in: %1$s</string>
     <string name="usb_denied">USB permission denied</string>
-    <string name="usb_hint">On the camera choose a PTP or tethering mode, not “card reader”. Android will ask for permission to use the camera.</string>
+    <string name="usb_hint">On X-T5, choose USB CARD READER and enable USB communication. Turn on the camera, connect the cable and allow access.</string>
+    <string name="usb_compat">USB compatibility mode</string>
+    <string name="usb_compat_hint">Read smaller blocks and try alternate handshakes if the connection fails. Applies to the next USB connection.</string>
+    <string name="usb_read_error">Camera detected, but the response could not be read. Enable USB communication and close other camera apps.</string>
+    <string name="usb_write_error">Camera detected, but a USB command could not be sent. Check the data cable and connection mode.</string>
+    <string name="usb_mode_tip">On X-T5, select USB CARD READER and POWER SUPPLY OFF/COMM ON.</string>
     <string name="usb_none">No camera plugged in</string>
-    <string name="usb_not_found">No USB camera found. Plug in the cable and set the camera to PTP/tethering mode.</string>
+    <string name="usb_not_found">No USB camera found. Turn on the camera, connect the cable and check that your phone supports OTG.</string>
     <string name="usb_plug">Plug in the cable</string>
     <string name="use_xapp_pairing">Uses XApp\'s pairing</string>
     <string name="video_download">Download the video</string>

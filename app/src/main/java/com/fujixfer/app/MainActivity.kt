@@ -64,6 +64,7 @@ import android.widget.ListView
 import android.widget.ProgressBar
 import android.widget.TextView
 import com.fujixfer.core.ObjectInfo
+import com.fujixfer.core.TransferEngine.DeleteResult
 import com.fujixfer.core.FujiWifi
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -134,7 +135,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
                 slotSource = all
                 visibleSlot = slot
                 slotItems = if (slot == 0) all else all.filter {
-                    if ((it.handle and FujiWifi.SLOT_2_FLAG) != 0L) slot == 2 else slot == 1
+                    it.cardSlot() == slot
                 }
             }
             return slotItems
@@ -209,6 +210,11 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
     // top (bar, banner, chips, work bar) and bottom (download strip, selection bar) of the gallery: Compose
     private var galleryTopUi by mutableStateOf(GalleryTopUi())
     private var galleryBottomUi by mutableStateOf(GalleryBottomUi())
+    private var deleteTarget by mutableStateOf<List<ObjectInfo>?>(null)
+    private var deleteDone by mutableIntStateOf(0)
+    private var deleteTotal by mutableIntStateOf(0)
+    private var deleting by mutableStateOf(false)
+    private var deleteError by mutableStateOf<DeleteResult?>(null)
     // UI-only click gate: the service may take a moment to publish its next state.
     private var downloadClickLocked = false
 
@@ -216,6 +222,8 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
     private var downloadUi by mutableStateOf(DownloadUi())
 
     private var useWifi = true
+    private val usbDiscovery = UsbDiscovery()
+    private var usbSearch: kotlinx.coroutines.Job? = null
     private var manualOpen = false
     private var filter = Filter.ALL
     private var shownObjects: List<ObjectInfo>? = null
@@ -380,11 +388,16 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action != ACTION_USB_PERMISSION) return
             val device = intent.getParcelableExtra<UsbDevice>(UsbManager.EXTRA_DEVICE)
-            if (device != null && intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)) {
+            val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+            if (!usbDiscovery.permission(device?.deviceName, granted)) return
+            if (device != null && granted) {
+                UsbCamera.log("permission granted device=${UsbCamera.id(device)}")
                 startUsb(device)
             } else {
+                UsbCamera.log("permission denied or device missing", error = true)
                 TransferState.statusIsError = true
                 TransferState.status = getString(R.string.usb_denied)
+                TransferState.errorDetail = TransferState.status
                 TransferState.publish()
             }
         }
@@ -556,8 +569,8 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
         }
         if (intent.action == UsbManager.ACTION_USB_DEVICE_ATTACHED && !TransferState.connected && !TransferState.busy) {
             intent.getParcelableExtra<UsbDevice>(UsbManager.EXTRA_DEVICE)?.let {
-                useWifi = false
-                requestUsb(it)
+                if (!usbDiscovery.pending()) beginUsbDiscovery()
+                if (usbDiscovery.searching()) requestUsb(it)
             }
         }
     }
@@ -723,7 +736,13 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
                     launch = homeLaunch, reveal = !permsOpen,
                     onReturn = { homeWhileLinked = false; onChanged() },
                     onDisconnect = { confirmDisconnect() },
-                    onCancel = { sendAction(TransferService.ACTION_DISCONNECT) },
+                    onCancel = {
+                        if (usbDiscovery.pending() && !usbDiscovery.starting()) {
+                            usbSearch?.cancel()
+                            usbDiscovery.reset()
+                            onChanged()
+                        } else sendAction(TransferService.ACTION_DISCONNECT)
+                    },
                 )
             }
         androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
@@ -757,6 +776,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
                                     onShowAll = {
                                         filter = Filter.ALL
                                         rebuildRows()
+                                        updateBottom()
                                         updateChips()
                                     },
                                     onDisconnect = { confirmDisconnect() },
@@ -777,6 +797,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
                             GalleryBottom(
                                 bottom, onStrip = { if (framing) doneOpen = true else showDownloads() },
                                 onDownload = ::downloadSelected,
+                                onDelete = { deleteTarget = selectedPhotosForDelete() },
                                 onClear = { clearSelection() },
                             )
                         }
@@ -812,6 +833,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
                                 dateRange = range
                                 dateLabel = label
                                 rebuildRows()
+                                updateBottom()
                                 updateChips()
                             },
                             onClose = { closeDate() },
@@ -899,6 +921,28 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
             )
         }
         AppDialogs(appDialog) { appDialog = null }
+        val target = deleteTarget
+        if (target != null || deleting || deleteError != null) {
+            CameraDeleteDialog(
+                target, target?.singleOrNull()?.let { formatDate(it.captureDate) }.orEmpty(),
+                deleting, deleteError, deleteDone, deleteTotal,
+                onDismiss = { deleteTarget = null; deleteError = null },
+                onConfirm = {
+                    deleteTarget = null
+                    val request = TransferState.deletePhotos
+                    if (target != null && target == selectedPhotosForDelete() && request != null) {
+                        request(target)
+                        deleting = TransferState.deleting
+                        deleteDone = TransferState.deleteDone
+                        deleteTotal = TransferState.deleteTotal
+                    } else {
+                        deleteDone = 0
+                        deleteTotal = 0
+                        deleteError = DeleteResult.STALE
+                    }
+                },
+            )
+        }
         if (dimmed) DimScreen(downloadUi) { wake() }
         }
     }
@@ -991,6 +1035,25 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
 
     override fun onChanged() {
         val st = TransferState
+        if (st.busy || st.connected || st.statusIsError) usbDiscovery.reset()
+        if (wasConnected && !st.connected && st.connectionLabel == "USB") {
+            viewer?.close()
+            previewOpen = false
+            previewInfo = null
+            previewUi = null
+            selected.clear()
+            connectUi = connectUi.copy(usbStatus = getString(R.string.usb_none))
+        }
+        deleting = st.deleting
+        deleteDone = st.deleteDone
+        deleteTotal = st.deleteTotal
+        if (!st.connected || st.busy || st.listing) deleteTarget = null
+        st.deleteResult.getAndSet(null)?.let { result ->
+            cacheKey = null
+            if (result == DeleteResult.DELETED) {
+                android.widget.Toast.makeText(this, getString(R.string.camera_delete_done, deleteDone, deleteTotal), android.widget.Toast.LENGTH_SHORT).show()
+            } else deleteError = result
+        }
         viewer?.update()
         if (st.connected && !wasConnected) resetGalleryFilters()
 
@@ -1050,7 +1113,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
         // which screen
         if (st.busy) dismissedError = null // a new attempt: its error, if any, must be shown
         val downloading = st.busy && st.progressName.isNotEmpty()
-        val connecting = st.busy && !st.connected
+        val connecting = (st.busy || usbDiscovery.pending()) && !st.connected
         val failed = !st.connected && !st.busy && st.statusIsError && st.status != dismissedError
         trackSteps(connecting)
         if (failed) cacheBrowse = false // the error screen says why
@@ -1102,7 +1165,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
             try {
                 val label = withContext(Dispatchers.IO) {
                     val cam = runCatching {
-                        getSystemService(UsbManager::class.java)?.deviceList?.values?.firstOrNull()
+                        getSystemService(UsbManager::class.java)?.let(UsbCamera::findDevice)
                     }.getOrNull()
                     if (cam == null) getString(R.string.usb_none)
                     else getString(R.string.usb_connected, runCatching { cam.productName }.getOrNull() ?: getString(R.string.camera_usb))
@@ -1122,7 +1185,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
         val lastSaved = prefs.getInt("lastSessionSaved", 0)
         connectUi = ConnectUi(
             useWifi = useWifi,
-            canConnect = !st.connected && !st.busy,
+            canConnect = !st.connected && !st.busy && !usbDiscovery.pending(),
             cameraName = st.cameraName.takeIf { st.connected && it.isNotBlank() } ?: paired?.name?.ifEmpty { "Fujifilm" } ?: "Fujifilm",
             pairTag = getString(if (paired != null) R.string.paired else R.string.use_xapp_pairing),
             hint = if (paired != null) "" else getString(R.string.pair_hint),
@@ -1393,6 +1456,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
         dateLabel = ""
         window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
         rebuildRows()
+        updateBottom()
         updateChips()
     }
 
@@ -1429,6 +1493,15 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
         )
     }
 
+    private fun selectedPhotosForDelete(): List<ObjectInfo>? {
+        val st = TransferState
+        if (!showGallery || inCache || !st.connected || st.busy || st.listing || st.deleting ||
+            downloadClickLocked || selected.isEmpty() || st.deletePhotos == null || st.connectionLabel != "USB") return null
+        return files.filter { it.handle in selected }.takeIf { photos ->
+            photos.size == selected.size && photos.all { it.usbSlot > 0 && it.isDeletablePhoto }
+        }
+    }
+
     private fun updateBottom() {
         val st = TransferState
         val selObjs = shownList.filter { it.handle in selected }
@@ -1449,6 +1522,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
                 else -> formatSize(bytes) + hiddenNote
             },
             canDownload = selObjs.isNotEmpty() && (st.connected || later), // during a batch the new one waits in the queue
+            canDelete = selectedPhotosForDelete() != null,
             later = later,
             hint = if (selObjs.isNotEmpty() && selObjs.size < 3 && !dragUsed) getString(R.string.drag_hint) else "",
         )
@@ -1739,7 +1813,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
          * lands. Then the page waits for the preview instead; the strip still shows it small.
          */
         private fun uprightThumb(i: ObjectInfo): android.graphics.Bitmap? =
-            if (!Previews.applies(i) || Orient.known(i) > 0) Thumbs.get(i) else null
+            if (i.usbSlot > 0 || !Previews.applies(i) || Orient.known(i) > 0) Thumbs.get(i) else null
 
         /** The ring / check of the top bar, for the file on screen. */
         fun paintSelect() {
@@ -1787,6 +1861,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
                 cached != null -> showQuick(cached)
                 Previews.applies(i) && connected && Previews.key(i) !in TransferState.previewMissing ->
                     say(getString(R.string.vw_preparing), progress = false)
+                connected && i.usbSlot > 0 -> offerUsbOriginal()
                 connected -> fetchOriginal()
                 else -> say(getString(R.string.vw_connect_file), progress = false)
             }
@@ -1800,13 +1875,13 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
          */
         private fun askPreviews() {
             handler.removeCallbacks(askLater)
-            handler.postDelayed(askLater, 350)
+            handler.postDelayed(askLater, if (info.usbSlot > 0) 120L else 350L)
         }
 
         /** This file, then the next one in the direction of travel; one per shot (JPG and RAF share it). */
         private fun askPreviewsNow() {
             if (!TransferState.connected || !showing) return
-            val wanted = listOf(index, index + lastDir)
+            val wanted = (if (info.usbSlot > 0) listOf(index) else listOf(index, index + lastDir))
                 .mapNotNull { items.getOrNull(it) }
                 .filter { Previews.applies(it) && Previews.get(it) == null && Previews.key(it) !in TransferState.previewMissing }
                 .distinctBy { Previews.key(it) }
@@ -1838,6 +1913,9 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
         /** New thumbnails arrived (strip, pages still without a picture). */
         fun onThumbs() {
             ui.stripTick++
+            if (info.usbSlot > 0 && level < 2 && !waitingOriginal && !decoding && Previews.applies(info)) {
+                Previews.get(info)?.let { showQuick(it) }
+            }
             if (level == 0 && ui.imageVisible) uprightThumb(info)?.let {
                 ui.cur = it
                 level = 1
@@ -1855,7 +1933,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
                 if (f != null) {
                     showQuick(f)
                 } else if (Previews.key(i) in st.previewMissing && st.connected) {
-                    fetchOriginal() // the camera has no quick preview for it
+                    if (i.usbSlot > 0) offerUsbOriginal() else fetchOriginal()
                 }
             }
             items.getOrNull(index - 1)?.let { loadSharp(it, -1, index - 1) } // previews of the neighbours landed
@@ -1883,6 +1961,12 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
             }
         }
 
+        private fun offerUsbOriginal() {
+            ui.loadingVisible = false
+            topUi = topUi.copy(hd = true, hdLoading = false)
+            if (ui.cur == null) say(getString(R.string.vw_preview_unreadable), progress = false)
+        }
+
         private fun afterQuick() {
             if (!waitingOriginal) ui.loadingVisible = false
             if (Previews.isRaf(info)) {
@@ -1899,7 +1983,8 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
                 decoding = false
                 if (bmp == null) {
                     level = 2 // tried: update() must not decode it again on every refresh
-                    if (TransferState.connected) fetchOriginal() else say(getString(R.string.vw_preview_unreadable), progress = false)
+                    if (TransferState.connected && info.usbSlot > 0) offerUsbOriginal()
+                    else if (TransferState.connected) fetchOriginal() else say(getString(R.string.vw_preview_unreadable), progress = false)
                     return@decodeCenter
                 }
                 pictures.put(info.handle, bmp)
@@ -2054,7 +2139,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
             player = null
             showing = false
             if (viewerHost?.first === ui) viewerHost = null
-            if (waitingOriginal) sendAction(TransferService.ACTION_VIEW_CANCEL)
+            if (waitingOriginal && (info.usbSlot == 0 || TransferState.connected)) sendAction(TransferService.ACTION_VIEW_CANCEL)
             waitingOriginal = false
         }
     }
@@ -2072,7 +2157,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
             if (jpg) f.readBytes() else null
         }
         if (jpeg != null) {
-            Orient.decode(jpeg, maxSide, Orient.known(i))
+            Orient.decode(jpeg, maxSide, if (i.usbSlot > 0 && f.parentFile?.name == "usb-preview") 1 else Orient.known(i))
         } else {
             android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(f)) { decoder, imageInfo, _ ->
                 val w = imageInfo.size.width
@@ -2365,7 +2450,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
         (getSharedPreferences("fuji", MODE_PRIVATE).getStringSet("done", emptySet()) ?: emptySet())
             .mapTo(HashSet()) { k -> k.split('|').let { p -> if (p.size == 3) "${p[0]}|${p[2]}" else k } }
 
-    private fun key(i: ObjectInfo) = "${i.filename}|${i.captureDate}"
+    private fun key(i: ObjectInfo) = i.downloadKey()
 
     // ------------------------------------------------------------------ space on the phone
 
@@ -2521,22 +2606,51 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
         }
     }
 
+    private fun beginUsbDiscovery(): Boolean {
+        val st = TransferState
+        if (st.connected || st.busy || !usbDiscovery.begin(android.os.SystemClock.elapsedRealtime())) return false
+        useWifi = false
+        dismissedError = null
+        st.connectionLabel = "USB"
+        st.connectStep = 3
+        st.statusIsError = false
+        st.errorDetail = ""
+        st.status = getString(R.string.st_not_connected)
+        onChanged()
+        return true
+    }
+
     private fun connectUsbClicked() {
+        if (!beginUsbDiscovery()) return
         val usb = getSystemService(UsbManager::class.java)
-        val device = UsbCamera.findDevice(usb)
-        if (device == null) {
-            TransferState.statusIsError = true
-            TransferState.status = getString(R.string.usb_not_found)
-            TransferState.errorDetail = TransferState.status
-            TransferState.publish()
-            return
+        UsbCamera.log("waiting for Android USB enumeration")
+        usbSearch = lifecycleScope.launch {
+            while (usbDiscovery.searching()) {
+                val device = withContext(Dispatchers.IO) { UsbCamera.findDevice(usb) }
+                if (!usbDiscovery.searching()) break // attachment intent won the race
+                if (device != null) {
+                    requestUsb(device)
+                    break
+                }
+                if (usbDiscovery.timeout(android.os.SystemClock.elapsedRealtime())) {
+                    UsbCamera.log("no camera after ${UsbDiscovery.TIMEOUT_MS} ms", error = true)
+                    TransferState.statusIsError = true
+                    TransferState.status = getString(R.string.usb_not_found)
+                    TransferState.errorDetail = TransferState.status
+                    TransferState.publish()
+                    break
+                }
+                kotlinx.coroutines.delay(UsbDiscovery.POLL_MS.toLong())
+            }
         }
-        requestUsb(device)
     }
 
     private fun requestUsb(device: UsbDevice) {
         val usb = getSystemService(UsbManager::class.java)
-        if (usb.hasPermission(device)) {
+        val permitted = usb.hasPermission(device)
+        if (!usbDiscovery.found(device.deviceName, permitted)) return
+        UsbCamera.log("request device=${UsbCamera.id(device)} permission=$permitted")
+        if (permitted) {
             startUsb(device)
         } else {
             val pi = PendingIntent.getBroadcast(
@@ -2547,6 +2661,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
     }
 
     private fun startUsb(device: UsbDevice) {
+        if (TransferState.connected || TransferState.busy) return
         startServiceForeground(TransferService.ACTION_CONNECT_USB) { it.putExtra(TransferService.EXTRA_USB_NAME, device.deviceName) }
     }
 
@@ -2563,6 +2678,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
     }
 
     private fun downloadSelected() {
+        if (TransferState.deleting) return
         if (inCache) {
             // chosen in the saved list: fetched once the camera is connected and its list read
             val keys = shownList.filter { it.handle in selected }.map { key(it) }

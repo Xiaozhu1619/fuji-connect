@@ -29,6 +29,9 @@ object Thumbs {
     private val queued = LinkedHashMap<String, ObjectInfo>() // guarded by lock
     private val inFlight = HashSet<String>() // guarded by lock
     private val lock = Any()
+    private val usb = UsbThumbQueue<Bitmap>()
+    @Volatile private var usbIdleAt = 0L
+    private val resumeUpgrades = Runnable { if (usb.pending()) fetcher?.invoke() }
     private val disk = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private val notifyPosted = AtomicBoolean(false)
@@ -44,7 +47,11 @@ object Thumbs {
         if (dir == null) dir = File(context.cacheDir, "thumbs").apply { mkdirs() }
     }
 
-    fun key(i: ObjectInfo) = (i.handle and FujiWifi.SLOT_2_FLAG).toString() + "|" + i.filename.substringBeforeLast('.') + "|" + i.captureDate
+    fun key(i: ObjectInfo): String {
+        val prefix = if (i.usbSlot == 0) (i.handle and FujiWifi.SLOT_2_FLAG).toString()
+            else "usb2|${i.storageId}|${i.usbSlot}|${i.parentHandle}|" + if (Previews.applies(i)) "photo" else i.format.toString()
+        return prefix + "|" + i.filename.substringBeforeLast('.') + "|" + i.captureDate
+    }
 
     /**
      * Set by the UI: for a RAF, the JPG/HEIF of the same shot if the camera has one. Its thumbnail is the same
@@ -58,16 +65,35 @@ object Thumbs {
 
     /** The cell no longer shows {@code i} (scrolled away): drop its request if it has not left yet. */
     fun cancel(i: ObjectInfo) {
-        synchronized(lock) { queued.remove(key(i)) }
+        val k = key(i)
+        if (i.usbSlot > 0 && !usb.release(k)) return
+        synchronized(lock) { queued.remove(k) }
     }
 
-    fun get(i: ObjectInfo): Bitmap? = mem.get(key(i))
+    fun retainUsb(i: ObjectInfo) {
+        val k = key(i)
+        usb.retain(k, mem.get(k))
+        // Wait for scrolling to stop before starting expensive photo reads.
+        usbIdleAt = android.os.SystemClock.uptimeMillis() + 500
+        if (usb.pending()) scheduleUpgrade()
+    }
+
+    private fun scheduleUpgrade() {
+        main.removeCallbacks(resumeUpgrades)
+        main.postAtTime(resumeUpgrades, usbIdleAt)
+    }
+
+    fun get(i: ObjectInfo): Bitmap? {
+        val k = key(i)
+        return if (i.usbSlot > 0) usb.picture(k) ?: mem.get(k) else mem.get(k)
+    }
 
     fun isMissing(i: ObjectInfo) = key(i) in missing
 
     /** Non-blocking: shows it later through onLoaded if it can be found on disk or on the camera. */
     fun request(i: ObjectInfo) {
         val k = key(i)
+        if (i.usbSlot > 0 && (!usb.visible(k) || usb.picture(k) != null)) return
         if (mem.get(k) != null || k in missing) return
         val alreadyQueued = synchronized(lock) {
             if (k in inFlight) return
@@ -89,10 +115,12 @@ object Thumbs {
                 val f = fileFor(k)
                 val bmp = if (f != null && f.exists()) decode(f.readBytes(), i) else null
                 if (bmp != null) {
+                    if (i.usbSlot > 0) usb.show(k, bmp)
                     mem.put(k, bmp)
                     notifyUi()
                 } else {
                     synchronized(lock) {
+                        if (i.usbSlot > 0 && !usb.visible(k)) return@execute
                         queued.remove(k)
                         queued[k] = source(i)
                         while (queued.size > 400) queued.remove(queued.keys.first())
@@ -107,13 +135,37 @@ object Thumbs {
         }
     }
 
-    fun hasRequests(): Boolean = synchronized(lock) { queued.isNotEmpty() }
+    fun usbVisible(key: String) = usb.visible(key)
+
+    private fun canUpgrade() = usb.pending() && android.os.SystemClock.uptimeMillis() >= usbIdleAt
+
+    fun hasRequests(): Boolean = synchronized(lock) { queued.isNotEmpty() || canUpgrade() }
+
+    fun nextUpgrade(): ObjectInfo? = synchronized(lock) {
+        if (queued.isNotEmpty() || !canUpgrade()) return null
+        usb.next()?.also { inFlight.add(key(it)) }
+    }
+
+    /** Show even a small GetThumb response immediately. Only the final image goes to disk. */
+    fun usbQuick(i: ObjectInfo, data: ByteArray?) {
+        val k = key(i)
+        val bmp = data?.let { decode(it, i) }
+        if (bmp != null && minOf(bmp.width, bmp.height) >= 420) {
+            if (maxOf(bmp.width, bmp.height) >= 1200 && Previews.applies(i)) Previews.put(i, data)
+            store(i, data, bmp)
+            return
+        }
+        usb.show(k, bmp)
+        synchronized(lock) { inFlight.remove(k) }
+        if (usb.defer(k, i) && !canUpgrade()) scheduleUpgrade()
+        if (bmp != null) notifyUi()
+    }
 
     /** Newest request first. */
     fun next(): ObjectInfo? = synchronized(lock) {
         val filter = TransferState.cardFilter
         if (filter != 0 && TransferState.cardCount == 2) {
-            queued.entries.removeAll { ((it.value.handle and FujiWifi.SLOT_2_FLAG) != 0L) != (filter == 2) }
+            queued.entries.removeAll { it.value.cardSlot() != filter }
         }
         val k = queued.keys.lastOrNull() ?: return null
         val info = queued.remove(k)
@@ -123,11 +175,15 @@ object Thumbs {
 
     /** Result from the camera; null data means "this file has no thumbnail". */
     fun deliver(i: ObjectInfo, data: ByteArray?) {
+        store(i, data, data?.let { decode(it, i) })
+    }
+
+    private fun store(i: ObjectInfo, data: ByteArray?, bmp: Bitmap?) {
         val k = key(i)
-        val bmp = data?.let { decode(it, i) }
         if (bmp == null) {
-            missing.add(k)
+            if (i.usbSlot == 0 || (usb.visible(k) && usb.picture(k) == null)) missing.add(k)
         } else {
+            if (i.usbSlot > 0) usb.show(k, bmp)
             mem.put(k, bmp)
             try {
                 data?.let { fileFor(k)?.writeBytes(it) }
@@ -166,6 +222,8 @@ object Thumbs {
 
     /** New connection: forget pending work and earlier "no thumbnail" answers. */
     fun reset() {
+        main.removeCallbacks(resumeUpgrades)
+        usb.clear()
         synchronized(lock) {
             queued.clear()
             inFlight.clear()
@@ -197,6 +255,6 @@ object Thumbs {
         while (bounds.outWidth / (sample * 2) >= 480 && bounds.outHeight / (sample * 2) >= 480) sample *= 2
         val b = BitmapFactory.decodeByteArray(data, 0, data.size, BitmapFactory.Options().apply { inSampleSize = sample })
             ?: return null
-        return Orient.apply(b, Orient.of(data, Orient.known(i)))
+        return Orient.apply(b, Orient.of(data, if (i.usbSlot > 0) 1 else Orient.known(i)))
     }
 }

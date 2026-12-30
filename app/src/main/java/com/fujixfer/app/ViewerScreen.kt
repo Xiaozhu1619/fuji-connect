@@ -707,7 +707,7 @@ fun ViewerStrip(items: List<ObjectInfo>, current: Int, tick: Int, chosen: Set<Lo
         ) {
             items(items.size) { i ->
                 val info = items[i]
-                StripCell(info, i == current, tick, info.handle in chosen, "${info.filename}|${info.captureDate}" in saved) { onPick(i) }
+                StripCell(info, i == current, tick, info.handle in chosen, info.downloadKey() in saved) { onPick(i) }
             }
         }
     }
@@ -718,7 +718,18 @@ private fun StripCell(info: ObjectInfo, open: Boolean, tick: Int, selected: Bool
     val shape = RoundedCornerShape(14.dp)
     val bmp = Thumbs.get(info)
     // a thumbnail missing now is drawn on the next refresh, when it arrives
-    LaunchedEffect(info, tick) { if (Thumbs.get(info) == null) Thumbs.request(info) }
+    if (info.usbSlot > 0) {
+        androidx.compose.runtime.DisposableEffect(info) {
+            Thumbs.retainUsb(info)
+            onDispose { Thumbs.cancel(info) }
+        }
+        LaunchedEffect(info) {
+            kotlinx.coroutines.delay(180)
+            if (Thumbs.get(info) == null) Thumbs.request(info)
+        }
+    } else {
+        LaunchedEffect(info, tick) { if (Thumbs.get(info) == null) Thumbs.request(info) }
+    }
     Box(
         Modifier.size(52.dp).drawWithContent {
             drawContent()

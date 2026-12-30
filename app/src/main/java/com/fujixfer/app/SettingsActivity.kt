@@ -140,7 +140,8 @@ class SettingsActivity : ToolActivity(), TransferState.Listener {
     private fun savedDataSize(): Long {
         fun size(f: java.io.File): Long = if (f.isDirectory) f.listFiles()?.sumOf { size(it) } ?: 0L else f.length()
         val listings = filesDir.listFiles { f -> f.name.startsWith("listing-") }?.sumOf { it.length() } ?: 0L
-        return listings + size(java.io.File(cacheDir, "thumbs")) + size(java.io.File(cacheDir, "preview"))
+        return listings + size(java.io.File(cacheDir, "thumbs")) + size(java.io.File(cacheDir, "preview")) +
+            size(java.io.File(cacheDir, "usb-preview")) + size(java.io.File(cacheDir, "usb-view"))
     }
 
     private fun confirmClearSaved() {
@@ -154,6 +155,11 @@ class SettingsActivity : ToolActivity(), TransferState.Listener {
                 filesDir.listFiles { f -> f.name.startsWith("listing-") }?.forEach { it.delete() }
                 java.io.File(cacheDir, "thumbs").listFiles()?.forEach { it.delete() }
                 java.io.File(cacheDir, "preview").listFiles()?.forEach { it.delete() }
+                java.io.File(cacheDir, "usb-preview").listFiles()?.forEach { it.delete() }
+                java.io.File(cacheDir, "usb-view").listFiles()?.forEach { folder ->
+                    folder.listFiles()?.forEach { it.delete() }
+                    folder.delete()
+                }
 
                 DebugLog.add("elenco e miniature salvati cancellati")
                 refreshSize()
@@ -180,6 +186,12 @@ class SettingsActivity : ToolActivity(), TransferState.Listener {
             SettingGroup(getString(R.string.camera_label), listOf(
                 SettingRow(R.drawable.ic_phone, getString(R.string.device_title), cameraDeviceName(this),
                     onClick = editName),
+                SettingRow(R.drawable.ic_usb, getString(R.string.usb_compat), getString(R.string.usb_compat_hint),
+                    switch = prefs.getBoolean(UsbCamera.PREF_COMPAT, true),
+                    onSwitch = {
+                        prefs.edit().putBoolean(UsbCamera.PREF_COMPAT, it).apply()
+                        settingsTick++
+                    }),
                 SettingRow(
                     R.drawable.ic_camera, if (paired != null) paired.name.ifEmpty { getString(R.string.set_paired_camera) } else getString(R.string.set_no_camera),
                     getString(if (paired != null) R.string.set_paired_sub else R.string.set_no_camera_sub),

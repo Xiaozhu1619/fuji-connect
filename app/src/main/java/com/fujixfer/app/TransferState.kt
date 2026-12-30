@@ -3,6 +3,7 @@ package com.fujixfer.app
 import android.os.Handler
 import android.os.Looper
 import com.fujixfer.core.ObjectInfo
+import com.fujixfer.core.TransferEngine.DeleteResult
 import java.util.concurrent.CopyOnWriteArrayList
 
 /** Process-wide state shared between TransferService (writer) and MainActivity (observer). */
@@ -20,6 +21,13 @@ object TransferState {
     @Volatile var connected: Boolean = false
     @Volatile var busy: Boolean = false
     @Volatile var objects: List<ObjectInfo> = emptyList()
+    // Main-thread handoff to the live service only. A confirmation must never be replayed after restart.
+    var deletePhotos: ((List<ObjectInfo>) -> Unit)? = null
+    @Volatile var deleteDone = 0
+    @Volatile var deleteTotal = 0
+    @Volatile var deleteStop = false
+    @Volatile var deleting = false
+    val deleteResult = java.util.concurrent.atomic.AtomicReference<DeleteResult?>(null)
     @Volatile var cardCount: Int = 1
     @Volatile var cardFilter: Int = 0
     @Volatile var progressName: String = ""

@@ -11,6 +11,7 @@ import java.util.Deque;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.net.SocketFactory;
+import com.fujixfer.core.TransferEngine.DeleteResult;
 
 /** Plain-Java self test (no JUnit needed): run with `gradle :core:selfTest` or java -cp ... SelfTest. */
 public final class SelfTest {
@@ -19,6 +20,9 @@ public final class SelfTest {
 
     public static void main(String[] args) throws Exception {
         basicDownload();
+        cameraDeletion();
+        usbVideoRanges();
+        usbPhotoRanges();
         dualCardDownload();
         dualCardDenied();
         dualCardExifSwitch();
@@ -32,6 +36,7 @@ public final class SelfTest {
         resumeFromExistingPartFile();
         largeFileCrossing4GiB();
         packetLinkReassembly();
+        usbHandshakes();
         thumbnails();
         thumbnailsAfterReconnect();
         xappSessionSetup();
@@ -90,6 +95,205 @@ public final class SelfTest {
             check("fixed Fuji client GUID matches the APK template",
                     bytesToHex(FujiTcpLink.FUJI_CLIENT_GUID).equals("ada5485d87b27f0bd3d5ded000000000"));
             eng.close();
+        }
+    }
+
+    static void usbPhotoRanges() throws Exception {
+        try (FakeFujiCamera cam = new FakeFujiCamera()) {
+            cam.plainPtp = true;
+            byte[] jpeg = FakeFujiCamera.pattern(2300000, 19);
+            cam.objects.add(new FakeFujiCamera.Obj("GRID.JPG", 0x3801, jpeg, jpeg.length));
+            cam.thumbs.put("GRID.JPG", new byte[]{1, 2, 3});
+            TransferEngine eng = plainEngine(cam);
+            ObjectInfo photo = eng.listObjects(null).get(0);
+            check("USB native thumbnail before large reads", eng.thumbnail(photo, false, false).length == 3
+                    && cam.stdPartialCalls.get() == 0);
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            check("offscreen USB tile stops after one range", !eng.readUsbPreview(photo, out, () -> out.size() > 0)
+                    && out.size() == 1024 * 1024 && cam.stdPartialCalls.get() == 1);
+            check("quick thumbnail still works after cancelled enhancement", eng.thumbnail(photo, false, false).length == 3);
+            cam.partialCap = 250000;
+            out.reset();
+            check("USB preview handles short ranges", eng.readUsbPreview(photo, out, () -> false)
+                    && Arrays.equals(jpeg, out.toByteArray()));
+            cam.partialSupported = false;
+            out.reset();
+            check("USB preview falls back on unsupported partial reads", eng.readUsbPreview(photo, out, () -> false)
+                    && Arrays.equals(jpeg, out.toByteArray()));
+            eng.stopReads();
+            eng.abort();
+            check("USB detach prevents more reads and reconnects", throwsIo(() -> eng.thumbnail(photo, false, false))
+                    && throwsIo(() -> eng.sizeForDownload(photo)) && cam.connections.get() == 1);
+            eng.close();
+        }
+    }
+
+    static void usbVideoRanges() throws Exception {
+        long size = 0x100000000L + 127;
+        AtomicInteger reads = new AtomicInteger();
+        UsbVideoReader reader = new UsbVideoReader(size, (position, n) -> {
+            reads.incrementAndGet();
+            byte[] chunk = new byte[Math.min(n, 65536)];
+            for (int i = 0; i < chunk.length; i++) chunk[i] = (byte) (position + i);
+            return chunk;
+        });
+        byte[] dst = new byte[16];
+        check("USB poster short PTP reads", reader.readAt(65535, dst, 1, 4) == 4
+                && dst[1] == -1 && dst[4] == 2 && reads.get() == 4);
+        check("USB poster page reused", reader.readAt(0, dst, 0, 2) == 2 && reads.get() == 4);
+        check("USB poster 64-bit tail and EOF", reader.readAt(size - 7, dst, 0, 12) == 7
+                && dst[0] == 120 && reader.readAt(size, dst, 0, 2) == -1 && reads.get() == 5);
+        UsbVideoReader capped = new UsbVideoReader(size, (pos, n) -> new byte[n]);
+        check("USB poster cannot read whole large video", throwsIo(() -> {
+            for (int i = 0; i <= 64; i++) capped.readAt(i * 262144L, dst, 0, 1);
+            return null;
+        }) && capped.bytesRequested() == 16 * 1024 * 1024);
+    }
+
+    static void cameraDeletion() throws Exception {
+        System.out.println("== USB gallery and deletion");
+        byte[] deviceInfo = new byte[43];
+        deviceInfo[32] = 5;
+        System.arraycopy("X-T5".getBytes(java.nio.charset.StandardCharsets.UTF_16LE), 0, deviceInfo, 33, 8);
+        check("model from USB DeviceInfo", PtpSession.parseUsbModel(deviceInfo).equals("X-T5")
+                && PtpSession.parseUsbModel(new byte[4]).isEmpty());
+        List<ObjectInfo> cards = new java.util.ArrayList<>();
+        List<ObjectInfo> mixed = Arrays.asList(
+                new ObjectInfo(0x80000001L, 1, 0x3801, 99, "A.JPG", "20261112", 16, 10, 20, 0),
+                new ObjectInfo(20, 1, Ptp.OFC_ASSOCIATION, 0, "DCIM", "", 0, 0, 21, 0),
+                new ObjectInfo(21, 1, Ptp.OFC_ASSOCIATION, 0, "SLOT 2", "", 0, 0),
+                new ObjectInfo(22, 1, Ptp.OFC_ASSOCIATION, 0, "SLOT_1", "", 0, 0),
+                new ObjectInfo(23, 1, 0x3801, 99, "A.JPG", "20261112", 16, 10, 22, 0));
+        check("USB single storage dual card tree", ObjectLister.appendUsbFiles(mixed, 1, cards) == 2
+                && cards.size() == 2 && cards.get(0).cardSlot() == 2 && cards.get(0).handle == 0x80000001L
+                && cards.get(1).cardSlot() == 1 && cards.get(1).withSize(125).parentHandle == 22);
+        check("USB separate storage", ObjectLister.appendUsbFiles(mixed.subList(0,1), 2, cards) == 2
+                && cards.get(2).usbSlot == 2);
+        FakeFujiCamera.Obj photo = new FakeFujiCamera.Obj("TEST.JPG", 0x3801, new byte[32], 32);
+        try (FakeFujiCamera cam = new FakeFujiCamera()) {
+            cam.objects.add(photo);
+            cam.secondCard.add(photo);
+            cam.deleteResponse = Ptp.RC_OK;
+            TransferEngine eng = engine(cam);
+            List<ObjectInfo> files = eng.listObjects(null);
+            ObjectInfo two = files.stream().filter(i -> (i.handle & FujiWifi.SLOT_2_FLAG) != 0).findFirst().orElseThrow();
+            check("Wi-Fi cannot delete even with USB label", eng.deletePhoto(two.onUsbCard(2), () -> false)
+                    == DeleteResult.UNSUPPORTED && cam.deleteCalls.get() == 0);
+            eng.close();
+        }
+        try (FakeFujiCamera cam = new FakeFujiCamera()) {
+            cam.plainPtp = true;
+            cam.objects.add(photo);
+            cam.objects.add(new FakeFujiCamera.Obj("B.JPG", 0x3801, new byte[32], 32));
+            cam.deleteResponse = Ptp.RC_OK;
+            TransferEngine eng = plainEngine(cam);
+            List<ObjectInfo> files = eng.listObjects(null);
+            ObjectInfo two = files.get(0);
+            for (long h : new long[]{0, -1, 0xFFFFFFFFL, 0x1FFFFFFFFL}) {
+                check("reject unsafe handle " + h, eng.deletePhoto(two.withHandle(h), () -> false) == DeleteResult.STALE);
+            }
+            ObjectInfo otherFolder = new ObjectInfo(two.handle, two.storageId, two.format, two.size, two.filename,
+                    two.captureDate, two.width, two.height, two.parentHandle + 1, 2);
+            check("wrong parent prevents deletion", eng.deletePhoto(otherFolder, () -> false) == DeleteResult.STALE);
+            photo.protectedPhoto = true;
+            check("protection flag prevents write", eng.deletePhoto(two, () -> false) == DeleteResult.PROTECTED);
+            photo.protectedPhoto = false;
+            check("reject stale size", eng.deletePhoto(two.withSize(two.size + 1), () -> false) == DeleteResult.STALE);
+            ObjectInfo noDate = new ObjectInfo(two.handle, two.storageId, two.format, two.size, two.filename,
+                    "", two.width, two.height);
+            check("missing capture date prevents deletion", !noDate.isDeletablePhoto());
+            ObjectInfo wrongStorage = new ObjectInfo(two.handle, two.storageId + 1, two.format, two.size, two.filename,
+                    two.captureDate, two.width, two.height).onUsbCard(1);
+            check("same photo on different storage rejected", eng.deletePhoto(wrongStorage, () -> false) == DeleteResult.STALE);
+            AtomicInteger calls = new AtomicInteger();
+            check("cancel between verification and command", eng.deletePhoto(two, () -> calls.incrementAndGet() > 1)
+                    == DeleteResult.STALE && cam.deleteCalls.get() == 0);
+            List<ObjectInfo> removed = new java.util.ArrayList<>();
+            check("reject duplicate selections before writing", eng.deleteUsbPhotos(Arrays.asList(two, two),
+                    () -> false, removed::add) == DeleteResult.STALE && cam.deleteCalls.get() == 0);
+            check("stop after first confirmation", eng.deleteUsbPhotos(files, () -> !removed.isEmpty(), removed::add)
+                    == DeleteResult.STOPPED && cam.objects.size() == 1 && cam.deleteCalls.get() == 1
+                    && Arrays.equals(cam.deleteParams, new long[]{101, 0}));
+            check("delete remaining USB photo", eng.deletePhoto(two, () -> false) == DeleteResult.DELETED);
+            eng.close();
+            check("never reconnect for delete", eng.deletePhoto(two, () -> false) == DeleteResult.STALE
+                    && cam.connections.get() == 1);
+        }
+        try (FakeFujiCamera cam = new FakeFujiCamera()) {
+            cam.objects.add(photo);
+            cam.objects.add(new FakeFujiCamera.Obj("TEST.MOV", 0x300D, new byte[32], 32));
+            cam.plainPtp = true;
+            TransferEngine eng = plainEngine(cam);
+            List<ObjectInfo> files = eng.listObjects(null);
+            ObjectInfo jpg = files.stream().filter(i -> i.filename.endsWith(".JPG")).findFirst().orElseThrow();
+            check("video excluded", files.stream().noneMatch(i -> i.filename.endsWith(".MOV") && i.isDeletablePhoto()));
+            cam.objects.set(0, new FakeFujiCamera.Obj("OTHER.JPG", 0x3801, new byte[32], 32));
+            check("handle now belongs to another photo", eng.deletePhoto(jpg, () -> false) == DeleteResult.STALE
+                    && cam.deleteCalls.get() == 0);
+            cam.objects.set(0, photo);
+            check("unsupported command", eng.deletePhoto(jpg, () -> false) == DeleteResult.UNSUPPORTED);
+            cam.deleteResponse = Ptp.RC_STORE_READ_ONLY;
+            check("card read only", eng.deletePhoto(jpg, () -> false) == DeleteResult.PROTECTED);
+            cam.deleteResponse = Ptp.RC_ACCESS_DENIED;
+            check("refused", eng.deletePhoto(jpg, () -> false) == DeleteResult.REFUSED);
+            cam.deleteResponse = Ptp.RC_DEVICE_BUSY;
+            check("busy never retries", eng.deletePhoto(jpg, () -> false) == DeleteResult.BUSY
+                    && cam.deleteCalls.get() == 4 && cam.objects.size() == 2);
+            cam.deleteResponse = Ptp.RC_OK;
+            cam.ignoreDelete = true;
+            check("OK with photo still present is unconfirmed", eng.deletePhoto(jpg, () -> false) == DeleteResult.UNKNOWN);
+            cam.ignoreDelete = false;
+            check("renumbering invalidates list", eng.deletePhoto(jpg, () -> false) == DeleteResult.UNKNOWN
+                    && cam.objects.size() == 1);
+            eng.close();
+        }
+        try (FakeFujiCamera cam = new FakeFujiCamera()) {
+            cam.plainPtp = true;
+            cam.objects.add(photo);
+            cam.objects.add(new FakeFujiCamera.Obj("TEST.RAF", 0xB103, new byte[32], 32));
+            TransferEngine eng = plainEngine(cam);
+            List<ObjectInfo> files = eng.listObjects(null);
+            cam.deleteResponse = Ptp.RC_OK;
+            List<ObjectInfo> removed = new java.util.ArrayList<>();
+            check("batch deletes RAF and JPG individually", eng.deleteUsbPhotos(files, () -> false, removed::add)
+                    == DeleteResult.DELETED && removed.size() == 2 && cam.objects.isEmpty()
+                    && cam.deleteCalls.get() == 2 && Arrays.equals(cam.deleteParams, new long[]{100, 0}));
+            eng.close();
+        }
+        try (FakeFujiCamera cam = new FakeFujiCamera()) {
+            cam.plainPtp = true;
+            cam.deleteResponse = Ptp.RC_OK;
+            cam.objects.add(photo);
+            FakeFujiCamera.Obj locked = new FakeFujiCamera.Obj("B.JPG", 0x3801, new byte[32], 32);
+            locked.protectedPhoto = true;
+            cam.objects.add(locked);
+            cam.objects.add(new FakeFujiCamera.Obj("C.JPG", 0x3801, new byte[32], 32));
+            TransferEngine eng = plainEngine(cam);
+            List<ObjectInfo> files = eng.listObjects(null);
+            List<ObjectInfo> removed = new java.util.ArrayList<>();
+            check("protected photo stops remaining USB batch", eng.deleteUsbPhotos(files, () -> false, removed::add)
+                    == DeleteResult.PROTECTED && cam.deleteCalls.get() == 1 && removed.size() == 1
+                    && cam.objects.size() == 2 && removed.get(0).filename.equals("C.JPG"));
+            eng.close();
+        }
+        for (boolean advertised : new boolean[]{true, false}) {
+            try (FakeFujiCamera cam = new FakeFujiCamera()) {
+                cam.plainPtp = true;
+                cam.emptyDeviceInfo = !advertised;
+                cam.objects.add(photo);
+                TransferEngine eng = plainEngine(cam);
+                ObjectInfo jpg = eng.listObjects(null).get(0);
+                cam.deleteResponse = Ptp.RC_OK;
+                if (advertised) {
+                    check("known USB capabilities omit deletion", eng.deletePhoto(jpg, () -> false) == DeleteResult.UNSUPPORTED
+                            && cam.deleteCalls.get() == 0);
+                } else {
+                    cam.dropDeleteReply = true;
+                    check("USB lost acknowledgement never replays", throwsIo(() -> eng.deletePhoto(jpg, () -> false))
+                            && cam.deleteCalls.get() == 1 && cam.connections.get() == 1);
+                }
+                eng.close();
+            }
         }
     }
 
@@ -386,6 +590,68 @@ public final class SelfTest {
                     + ", ext=" + cam.extPartialCalls.get() + ")", cam.stdPartialCalls.get() == 0 && cam.extPartialCalls.get() == 4); // 1 MiB chunks on Wi-Fi
             out.delete();
             eng.close();
+        }
+    }
+
+    static void usbHandshakes() throws Exception {
+        System.out.println("== USB handshake profiles, isolation and recovery");
+        check("compatibility retries use separate profiles", UsbProfile.forAttempt(true, 0) == UsbProfile.STANDARD
+                && UsbProfile.forAttempt(true, 1) == UsbProfile.INFO_FIRST
+                && UsbProfile.forAttempt(true, 2) == UsbProfile.FUJI
+                && UsbProfile.forAttempt(true, 3) == UsbProfile.STANDARD);
+        check("compatibility off keeps original USB path", UsbProfile.forAttempt(false, 0) == UsbProfile.LEGACY
+                && UsbProfile.forAttempt(false, 3) == UsbProfile.LEGACY);
+        for (UsbProfile profile : UsbProfile.values()) {
+            try (FakeFujiCamera cam = new FakeFujiCamera()) {
+                cam.plainPtp = true;
+                cam.emptyDeviceInfo = false;
+                byte[] jpg = FakeFujiCamera.pattern(150_000, 41);
+                cam.objects.add(new FakeFujiCamera.Obj("USB.JPG", 0x3801, jpg, jpg.length));
+                List<String> trace = new java.util.ArrayList<>();
+                TransferEngine eng = new TransferEngine(() -> {
+                    PtpSession s = new PtpSession(FujiTcpLink.connect(SocketFactory.getDefault(), "127.0.0.1",
+                            cam.port(), GUID, "selftest-phone", linkOptions()));
+                    s.openUsbSession(profile, trace::add);
+                    return s;
+                }, engineOptions());
+                ObjectInfo info = eng.listObjects(null).get(0);
+                boolean legacyTid = profile == UsbProfile.FUJI || profile == UsbProfile.LEGACY;
+                check(profile + " open transaction and buffer", cam.firstOpenSessionTid == (legacyTid ? 1 : 0)
+                        && profile.readBytes == (profile == UsbProfile.LEGACY ? 262144 : 16384));
+                check(profile + " handshake order and capability discovery", cam.getDeviceInfoCalls.get() == 1
+                        && trace.get(0).startsWith(profile == UsbProfile.INFO_FIRST ? "1001 [t0]" : "1002 ")
+                        && !eng.session().supports(Ptp.OC_DELETE_OBJECT, true));
+                check(profile + " storage request tid", trace.get(2).startsWith(
+                        "1004 [t" + (legacyTid ? 3 : profile == UsbProfile.INFO_FIRST ? 1 : 2) + "]"));
+                check(profile + " original intact", sha(eng.download(info, tmp(), null)).equals(sha(jpg)));
+                eng.close();
+            }
+        }
+
+        // A USB read fails after the write. No replay on that pipe, and the trace identifies the command.
+        AtomicInteger writes = new AtomicInteger();
+        List<String> trace = new java.util.ArrayList<>();
+        PacketLink pipe = new PacketLink(new PacketLink.Bulk() {
+            public int read(byte[] b, int n, int timeout) throws IOException {
+                if (n != 16384) throw new AssertionError("unexpected USB buffer");
+                throw new IOException("USB bulk-in transfer error");
+            }
+            public void write(byte[] b, int off, int len, int timeout) { writes.incrementAndGet(); }
+            public void close() {}
+        }, UsbProfile.STANDARD.readBytes, 10000, 10000);
+        PtpSession broken = new PtpSession(pipe);
+        check("failed USB open traced once without replay", throwsIo(() -> {
+            broken.openUsbSession(UsbProfile.STANDARD, trace::add);
+            return broken;
+        }) && writes.get() == 1 && !broken.isOpen()
+                && trace.size() == 1 && trace.get(0).contains("1002 0x1 [t0]") && trace.get(0).contains("bulk-in"));
+        broken.close();
+        try (FakeFujiCamera cam = new FakeFujiCamera()) {
+            TransferEngine wifi = engine(cam);
+            wifi.session();
+            check("Wi-Fi after USB failure keeps original handshake and isolated log",
+                    cam.firstOpenSessionTid == 1 && cam.getDeviceInfoCalls.get() == 0 && trace.size() == 1);
+            wifi.close();
         }
     }
 
@@ -1381,6 +1647,9 @@ public final class SelfTest {
             check("real size via D227 = 1", list.get(0).size == a.length);
             File out = eng.download(list.get(0), tmp(), null);
             check("download matches, original file", sha(out).equals(sha(a)) && cam.downloadsNotOriginal.get() == 0);
+            cam.deleteResponse = Ptp.RC_OK;
+            check("classic Wi-Fi blocks deletion and keeps local file",
+                    eng.deletePhoto(list.get(0), () -> false) == DeleteResult.UNSUPPORTED && cam.deleteCalls.get() == 0 && sha(out).equals(sha(a)));
             eng.close();
         }
     }

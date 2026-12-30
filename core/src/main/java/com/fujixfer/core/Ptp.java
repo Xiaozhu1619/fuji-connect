@@ -20,6 +20,7 @@ public final class Ptp {
     public static final int OC_GET_OBJECT_INFO = 0x1008;
     public static final int OC_GET_OBJECT = 0x1009;
     public static final int OC_GET_THUMB = 0x100A;
+    public static final int OC_DELETE_OBJECT = 0x100B;
     public static final int OC_GET_DEVICE_PROP_VALUE = 0x1015;
     public static final int OC_SET_DEVICE_PROP_VALUE = 0x1016;
     public static final int OC_TERMINATE_OPEN_CAPTURE = 0x1018;
@@ -48,6 +49,8 @@ public final class Ptp {
     public static final int RC_INCOMPLETE_TRANSFER = 0x2007;
     public static final int RC_INVALID_STORAGE_ID = 0x2008;
     public static final int RC_INVALID_OBJECT_HANDLE = 0x2009;
+    public static final int RC_OBJECT_WRITE_PROTECTED = 0x200D;
+    public static final int RC_STORE_READ_ONLY = 0x200E;
     public static final int RC_ACCESS_DENIED = 0x200F;
     public static final int RC_NO_THUMBNAIL_PRESENT = 0x2010;
     public static final int RC_DEVICE_BUSY = 0x2019;
@@ -91,6 +94,8 @@ public final class Ptp {
             case RC_INCOMPLETE_TRANSFER: return "IncompleteTransfer";
             case RC_INVALID_STORAGE_ID: return "InvalidStorageID";
             case RC_INVALID_OBJECT_HANDLE: return "InvalidObjectHandle";
+            case RC_OBJECT_WRITE_PROTECTED: return "ObjectWriteProtected";
+            case RC_STORE_READ_ONLY: return "StoreReadOnly";
             case RC_ACCESS_DENIED: return "AccessDenied";
             case RC_NO_THUMBNAIL_PRESENT: return "NoThumbnailPresent";
             case RC_DEVICE_BUSY: return "DeviceBusy";

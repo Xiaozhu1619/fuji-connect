@@ -33,6 +33,8 @@ internal fun SettingLineIcon(resource: Int, tint: Color) {
                 "M12 10a4 4 0 1 0 0 8a4 4 0 1 0 0-8 M17 11h1",
             )
             R.drawable.ic_plus -> lineIcon("M12 5v14 M5 12h14")
+            R.drawable.ic_usb -> lineIcon("M9 2v5 M15 2v5 M6 7h12v5a6 6 0 0 1-12 0Z M12 18v4")
+            R.drawable.ic_delete -> lineIcon("M4 7h16 M9 7V4h6v3 M6 7l1 13h10l1-13 M10 11v5 M14 11v5")
             R.drawable.ic_sun -> lineIcon(
                 "M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8",
                 "M12 2v2 M12 20v2 M2 12h2 M20 12h2 M4.9 4.9l1.4 1.4 M17.7 17.7l1.4 1.4 M19.1 4.9l-1.4 1.4 M6.3 17.7l-1.4 1.4",

@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import com.fujixfer.core.TransferEngine.DeleteResult;
 
 /** A PTP session over any {@link PtpLink}. Not thread safe beyond per-call synchronisation. */
 public final class PtpSession implements Closeable {
@@ -28,6 +29,17 @@ public final class PtpSession implements Closeable {
 
     private final PtpLink link;
     private int transactionId = 0;
+    private boolean checkingDelete;
+    private java.util.function.Consumer<String> usbTrace;
+    private String usbModel = "";
+    private int usbCards = 1;
+
+    public String usbModel() { return usbModel; }
+    public int usbCards() { return usbCards; }
+    void traceUsbFolder(ObjectInfo o) {
+        if (usbTrace != null) usbTrace.accept("folder handle=" + o.handle + " parent=" + o.parentHandle + " name=" + o.filename);
+    }
+    void usbCards(int count) { usbCards = count; }
     private boolean open;
     private Set<Integer> supportedOps; // null = unknown (some Fuji bodies return an empty DeviceInfo)
     /** Set when this is a Fuji Wi-Fi session configured by {@link FujiWifi}; changes listing and downloads. */
@@ -70,7 +82,7 @@ public final class PtpSession implements Closeable {
      */
     public synchronized Response transact(int opcode, long[] params, byte[] dataOut, OutputStream sink)
             throws IOException {
-        java.util.function.Consumer<String> w = wire;
+        java.util.function.Consumer<String> w = usbTrace != null ? usbTrace : wire;
         if (w == null) return transactOnce(opcode, params, dataOut, sink);
         long t0 = System.nanoTime();
         long[] count = {0};
@@ -149,6 +161,10 @@ public final class PtpSession implements Closeable {
             long len = Ptp.u32(hdr, 0);
             int type = Ptp.u16(hdr, 4);
             int code = Ptp.u16(hdr, 6);
+            if (checkingDelete && (type == Ptp.TYPE_DATA || type == Ptp.TYPE_RESPONSE)
+                    && (Ptp.u32(hdr, 8) != Integer.toUnsignedLong(tid) || (type == Ptp.TYPE_DATA && code != opcode))) {
+                throw new IOException("Unexpected PTP reply during deletion");
+            }
             if (len < Ptp.HEADER_SIZE) throw new IOException("Malformed PTP container, length " + len);
             long payload = len - Ptp.HEADER_SIZE;
             switch (type) {
@@ -304,8 +320,27 @@ public final class PtpSession implements Closeable {
         openSession(true);
     }
 
+    /** USB PTP starts with transaction 0. Wi-Fi keeps its own OpenSession sequence and numbering. */
+    public synchronized void openUsbSession(UsbProfile profile, java.util.function.Consumer<String> trace)
+            throws IOException {
+        if (open || transactionId != 0 || fujiWifi != null) throw new IOException("USB needs a fresh session");
+        usbTrace = trace;
+        if (profile.infoFirst) {
+            transactionId = -1;
+            try {
+                loadDeviceInfo();
+            } catch (PtpResponseException e) {
+                // Some bodies only report capabilities inside an open session.
+                supportedOps = null;
+            }
+        }
+        // The pre-session DeviceInfo and OpenSession both use 0, the first in-session request uses 1.
+        transactionId = profile.openTid - 1;
+        openSession(supportedOps == null);
+    }
+
     /**
-     * OpenSession with session id 1 and transaction id 1 (what Fuji bodies expect; fudge does the same).
+     * OpenSession with session id 1. The default Fuji Wi-Fi path starts with transaction id 1.
      * Fuji Wi-Fi skips GetDeviceInfo: neither XApp nor fudge sends it there before the camera is set up.
      */
     public void openSession(boolean readDeviceInfo) throws IOException {
@@ -405,6 +440,26 @@ public final class PtpSession implements Closeable {
     private void loadDeviceInfo() throws IOException {
         Response r = ok(Ptp.OC_GET_DEVICE_INFO, null, null);
         supportedOps = parseSupportedOps(r.data);
+        if (fujiWifi == null) usbModel = parseUsbModel(r.data);
+    }
+
+    /** PTP DeviceInfo: vendor description, mode, five UINT16 arrays, manufacturer, model. */
+    static String parseUsbModel(byte[] data) {
+        if (data == null || data.length < 33) return "";
+        try {
+            int[] pos = {8};
+            readString(data, pos);
+            pos[0] += 2;
+            for (int i = 0; i < 5; i++) {
+                long count = Ptp.u32(data, pos[0]);
+                if (count * 2 + 4 > data.length - pos[0]) return "";
+                pos[0] += 4 + (int) count * 2;
+            }
+            readString(data, pos);
+            return readString(data, pos).trim();
+        } catch (IndexOutOfBoundsException e) {
+            return "";
+        }
     }
 
     /** Returns null when the camera sent an empty/unparseable DeviceInfo (X-T4 does that over Wi-Fi). */
@@ -467,6 +522,29 @@ public final class PtpSession implements Closeable {
         }
     }
 
+    /** Never issue DeleteObject on a Wi-Fi session. */
+    synchronized DeleteResult deletePhoto(ObjectInfo expected, java.util.function.BooleanSupplier cancelled) throws IOException {
+        if (fujiWifi != null || expected.usbSlot == 0) return DeleteResult.UNSUPPORTED;
+        if (!expected.isDeletablePhoto()) return DeleteResult.STALE;
+        checkingDelete = true;
+        try {
+            long raw = expected.handle;
+            byte[] data = ok(Ptp.OC_GET_OBJECT_INFO, new long[]{raw}, null).data;
+            ObjectInfo current = parseObjectInfo(expected.handle, data);
+            if (current.storageId != expected.storageId || current.parentHandle != expected.parentHandle || current.format != expected.format
+                    || current.width != expected.width || current.height != expected.height
+                    || !current.sameFileAs(expected)) return DeleteResult.STALE;
+            if (Ptp.u16(data, 6) != 0) return DeleteResult.PROTECTED;
+            if (cancelled.getAsBoolean()) return DeleteResult.STALE;
+            ok(Ptp.OC_DELETE_OBJECT, new long[]{raw, 0}, null);
+            // A body can acknowledge a no-op or reuse the handle. Neither case permits reusing the list.
+            Response check = transact(Ptp.OC_GET_OBJECT_INFO, new long[]{raw}, null);
+            return check.code == Ptp.RC_INVALID_OBJECT_HANDLE ? DeleteResult.DELETED : DeleteResult.UNKNOWN;
+        } finally {
+            checkingDelete = false;
+        }
+    }
+
     static ObjectInfo parseObjectInfo(long handle, byte[] d) throws IOException {
         if (d.length < 53) throw new IOException("ObjectInfo too short: " + d.length);
         long storage = Ptp.u32(d, 0);
@@ -477,7 +555,7 @@ public final class PtpSession implements Closeable {
         int[] pos = {52};
         String name = readString(d, pos);
         String date = readString(d, pos);
-        return new ObjectInfo(handle, storage, format, size, name, date, w, h);
+        return new ObjectInfo(handle, storage, format, size, name, date, w, h, Ptp.u32(d, 38), 0);
     }
 
     /** 64-bit size via GetObjectPropValue(ObjectSize), for objects >= 4 GiB. */

@@ -282,12 +282,22 @@ private fun Tile(
 
     // a cell that leaves the screen no longer needs its picture from the camera
     DisposableEffect(info) {
+        if (info.usbSlot > 0) Thumbs.retainUsb(info)
         onDispose {
             a.onCancel(info)
             a.onTileCoords(info.handle, null)
         }
     }
-    LaunchedEffect(info, ui.loading, ui.want, tick) { if (ui.loading || ui.want) a.onRequest(info) }
+    if (info.usbSlot > 0) {
+        LaunchedEffect(info, ui.loading) {
+            if (ui.loading) {
+                kotlinx.coroutines.delay(45)
+                a.onRequest(info)
+            }
+        }
+    } else {
+        LaunchedEffect(info, ui.loading, ui.want, tick) { if (ui.loading || ui.want) a.onRequest(info) }
+    }
 
     Box(
         modifier.onGloballyPositioned { a.onTileCoords(info.handle, it) }.graphicsLayer {

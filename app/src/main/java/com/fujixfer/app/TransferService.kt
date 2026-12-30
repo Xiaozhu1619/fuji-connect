@@ -35,6 +35,7 @@ import com.fujixfer.core.FujiWifi
 import com.fujixfer.core.ObjectInfo
 import com.fujixfer.core.PtpResponseException
 import com.fujixfer.core.TransferEngine
+import com.fujixfer.core.TransferEngine.DeleteResult
 import java.io.File
 import java.io.IOException
 import java.text.SimpleDateFormat
@@ -98,8 +99,11 @@ class TransferService : Service() {
 
     private val io = Executors.newSingleThreadExecutor()
     @Volatile private var engine: TransferEngine? = null
+    private var usbMedia: UsbMedia? = null
+    @Volatile private var usbWatch: UsbWatch? = null
     @Volatile private var ble: BleGattLink? = null
     private val thumbScheduled = AtomicBoolean(false)
+    private val usbConnecting = AtomicBoolean(false)
     /** True while the camera's list is being read: thumbnails and downloads then run between listing groups. */
     @Volatile private var listing = false
     private val pendingDownloads = java.util.concurrent.ConcurrentLinkedQueue<LongArray>()
@@ -177,6 +181,7 @@ class TransferService : Service() {
         Thumbs.init(this)
         Previews.init(this)
         Thumbs.fetcher = { scheduleThumbs() }
+        TransferState.deletePhotos = ::requestDelete
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -209,9 +214,20 @@ class TransferService : Service() {
                 io.execute { connect("Wi-Fi") { connectBle(pairNew) } }
             }
             ACTION_CONNECT_USB -> {
+                // Attachment, permission and a tap can all arrive before the worker announces "busy".
+                if (TransferState.connected || TransferState.busy || !usbConnecting.compareAndSet(false, true)) {
+                    UsbCamera.log("ignored duplicate connect request")
+                    return START_NOT_STICKY
+                }
                 foreground("Connessione USB…")
                 val name = cmd.getStringExtra(EXTRA_USB_NAME).orEmpty()
-                io.execute { connect("USB") { connectUsb(name) } }
+                io.execute {
+                    try {
+                        connect("USB") { connectUsb(name) }
+                    } finally {
+                        usbConnecting.set(false)
+                    }
+                }
             }
             ACTION_VIEW -> {
                 val h = cmd.getLongExtra(EXTRA_HANDLE, -1)
@@ -291,6 +307,7 @@ class TransferService : Service() {
     }
 
     override fun onDestroy() {
+        stopUsbWatch()
         try {
             getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(defaultNetLog)
         } catch (e: Exception) {
@@ -307,6 +324,7 @@ class TransferService : Service() {
             // not registered
         }
         Thumbs.fetcher = null
+        TransferState.deletePhotos = null
         io.shutdownNow()
         engine?.close()
         ble?.close()
@@ -336,10 +354,12 @@ class TransferService : Service() {
     }
 
     private fun connect(label: String, makeConnector: () -> TransferEngine.Connector) {
+        stopUsbWatch()
         phases = mutableListOf("inizio" to System.currentTimeMillis())
         cancelRequested = false
         engine?.close()
         engine = null
+        usbMedia = null
         TransferState.busy = true
         TransferState.connected = false
         TransferState.objects = emptyList()
@@ -363,6 +383,7 @@ class TransferService : Service() {
             if (oneAtATime) DebugLog.add("  elenco una richiesta alla volta: questa camera non accoda i comandi (visto in una connessione precedente)")
             val eng = TransferEngine(connector, TransferEngine.Options().apply { listOneAtATime = oneAtATime })
             engine = eng
+            if (label == "USB") usbWatch?.start()
             val previous = key?.let { loadListing(it) }
             if (!previous.isNullOrEmpty()) DebugLog.add("  elenco precedente: ${previous.size} file, controllo se è ancora valido")
             val started = System.currentTimeMillis()
@@ -426,9 +447,19 @@ class TransferService : Service() {
                 DebugLog.add("  ricordato: questa camera non accoda i comandi, la prossima volta elenco una richiesta alla volta")
             }
             if (key != null) saveListing(key, list)
-            TransferState.objects = list
-            TransferState.sizesKnown = eng.listedWithRealSizes()
-            TransferState.connected = true
+            if (label == "USB") {
+                TransferState.cardCount = eng.session().usbCards()
+                usbMedia = UsbMedia(cacheDir, eng, list)
+                UsbCamera.log("listing complete files=${list.size} slots=${TransferState.cardCount} " +
+                    "counts=${list.groupingBy { it.usbSlot }.eachCount()}")
+            }
+            synchronized(this) {
+                if (label == "USB" && (usbWatch == null || cancelRequested || engine !== eng))
+                    throw TransferEngine.CancelledException()
+                TransferState.objects = list
+                TransferState.sizesKnown = eng.listedWithRealSizes()
+                TransferState.connected = true
+            }
             scheduleThumbs() // requests made during the listing that it did not get to
             setStatus(getString(R.string.st_connected_n, list.size), steady = true)
             updateNotification(getString(R.string.notif_connected_n, list.size), 0, 0, force = true)
@@ -1054,23 +1085,151 @@ class TransferService : Service() {
         val usb = getSystemService(UsbManager::class.java)
         val device = usb.deviceList.values.firstOrNull { it.deviceName == deviceName }
             ?: throw IOException(getString(R.string.ex_usb_missing))
-        var attempts = 0
-        // card-reader mode: said in the app's language before the protocol code gets to it
+        val compatibility = prefs.getBoolean(UsbCamera.PREF_COMPAT, true)
+        UsbCamera.log("connect device=${UsbCamera.id(device)} compat=$compatibility interfaces=${device.interfaceCount}")
+        // A Fuji "USB CARD READER" can expose PTP. Reject only a mass-storage-only descriptor.
         if (UsbCamera.hasMassStorageOnly(device)) throw IOException(getString(R.string.ex_usb_mass_storage))
-        return TransferEngine.Connector { UsbCamera.openSession(usb, device, attempts++ > 0) }
+        if (!usb.hasPermission(device)) throw IOException(getString(R.string.usb_denied))
+        usbWatch = UsbWatch(this, device, ::usbDetached)
+        var attempts = 0
+        return TransferEngine.Connector {
+            // Give an auto-launched camera time to finish enumerating before the first command.
+            if (compatibility && attempts == 0) Thread.sleep(400)
+            if (cancelRequested) throw TransferEngine.CancelledException()
+            val current = usb.deviceList[deviceName]
+            if (current == null || current.deviceId != device.deviceId || current.vendorId != device.vendorId ||
+                current.productId != device.productId) throw IOException(getString(R.string.ex_usb_missing))
+            if (!usb.hasPermission(current)) throw IOException(getString(R.string.usb_denied))
+            UsbCamera.openSession(usb, current, compatibility, attempts++).also { session ->
+                val model = sequenceOf(session.usbModel(), current.productName.orEmpty())
+                    .map { DisplayNames.galleryModel(it) }.firstOrNull { it != "FUJIFILM" }
+                    ?: if (UsbCamera.id(current) == "04CB:02FC") "X-T5" else session.usbModel().ifBlank { "FUJIFILM" }
+                TransferState.cameraName = model
+                UsbCamera.log("model=$model partial=${session.supports(com.fujixfer.core.Ptp.OC_GET_PARTIAL_OBJECT, true)} " +
+                    "extendedThumb=${session.supports(com.fujixfer.core.Ptp.OC_FUJI_GET_EXT_THUMB, false)} " +
+                    "partial64=${session.supports(com.fujixfer.core.Ptp.OC_FUJI_GET_EXT_PARTIAL_OBJECT, false)}")
+            }
+        }
+    }
+
+    @Synchronized private fun stopUsbWatch() {
+        usbWatch?.close()
+        usbWatch = null
+    }
+
+    @Synchronized private fun usbDetached(watch: UsbWatch, reason: String) {
+        val st = TransferState
+        if (watch !== usbWatch || st.connectionLabel != "USB") return
+        val eng = engine ?: return
+        stopUsbWatch()
+        UsbCamera.log("camera detached ($reason) listing=$listing busy=${st.busy} deleting=${st.deleting}")
+        cancelRequested = true
+        viewCancel = true
+        st.deleteStop = true
+        eng.stopReads()
+        pendingView.set(-1)
+        pendingPreviews.set(null)
+        pendingDownloads.clear()
+        st.connected = false
+        st.busy = false
+        st.listing = false
+        st.viewHandle = -1
+        st.viewFile = null
+        st.objects = emptyList()
+        st.cardCount = 1
+        st.cardFilter = 0
+        st.retryNote = ""
+        Thumbs.reset()
+        setStatus(getString(R.string.st_not_connected))
+        eng.abort()
+        try {
+            io.execute {
+                if (engine !== eng) return@execute
+                teardown()
+                setStatus(getString(R.string.st_not_connected))
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+        } catch (_: RejectedExecutionException) {
+            // The service is already shutting down.
+        }
+    }
+
+    // USB only. A confirmation belongs to this exact listing and engine.
+    private fun requestDelete(targets: List<ObjectInfo>) {
+        val st = TransferState
+        if (st.deleting) return
+        val eng = engine
+        val source = st.objects
+        fun active() = engine === eng && st.connected && st.connectionLabel == "USB" &&
+            source === st.objects && !listing && !st.listing && !st.busy &&
+            pendingDownloads.isEmpty() && !cancelRequested
+        val byHandle = source.associateBy { it.handle }
+        st.deleteDone = 0
+        st.deleteTotal = targets.size
+        st.deleteStop = false
+        if (eng == null || !active() || byHandle.size != source.size ||
+            targets.any { byHandle[it.handle] !== it }) {
+            st.deleteResult.set(DeleteResult.STALE)
+            st.publish()
+            return
+        }
+        st.deleting = true
+        st.publish()
+        io.execute {
+            val removed = mutableSetOf<Long>()
+            var lastProgress = 0L
+            val result = try {
+                eng.deleteUsbPhotos(targets, { !active() || st.deleteStop }) { item ->
+                    removed.add(item.handle)
+                    st.deleteDone = removed.size
+                    UsbCamera.log("DeleteObject slot=${item.usbSlot} handle=${item.handle} confirmed ${removed.size}/${targets.size}")
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (now - lastProgress >= 100) {
+                        lastProgress = now
+                        st.publish()
+                    }
+                }
+            } catch (e: Exception) {
+                UsbCamera.log("DeleteObject: $e")
+                DeleteResult.UNKNOWN
+            }
+            try {
+                UsbCamera.log("DeleteObject batch $result ${removed.size}/${targets.size}")
+                if (result == DeleteResult.UNKNOWN && engine === eng) {
+                    loseGallery(eng, getString(R.string.camera_delete_unknown))
+                } else if (removed.isNotEmpty() && engine === eng && st.connected && source === st.objects) {
+                    val updated = source.filterNot { it.handle in removed }
+                    usbMedia = UsbMedia(cacheDir, eng, updated)
+                    st.objects = updated
+                    st.listDone = updated.size
+                    st.listTotal = updated.size
+                    setStatus(getString(R.string.st_connected_n, updated.size), steady = true)
+                    updateNotification(getString(R.string.notif_connected_n, updated.size), 0, 0, force = true)
+                }
+            } finally {
+                st.deleteResult.set(result)
+                st.deleting = false
+                st.publish()
+                if (Thumbs.hasRequests()) scheduleThumbs()
+            }
+        }
     }
 
     // ------------------------------------------------------------------ download
 
     private fun download(handles: LongArray) {
-        val eng = engine
-        if (eng == null || !TransferState.connected) {
-            setStatus(getString(R.string.st_not_connected))
-            return
+        val eng = synchronized(this) {
+            val active = engine
+            if (active == null || !TransferState.connected) {
+                setStatus(getString(R.string.st_not_connected))
+                return
+            }
+            cancelRequested = false
+            TransferState.stopAfterCurrent = false
+            TransferState.busy = true
+            active
         }
-        cancelRequested = false
-        TransferState.stopAfterCurrent = false
-        TransferState.busy = true
         // .part files of the old two-step save (download here, then copy): no longer used
         File(getExternalFilesDir(null), "incoming").takeIf { it.exists() }?.deleteRecursively()
         val byHandle = TransferState.objects.associateBy { it.handle }
@@ -1244,6 +1403,7 @@ class TransferService : Service() {
         }
 
         override fun onRetry(info: ObjectInfo?, attempt: Int, cause: Exception?) {
+            if (TransferState.connectionLabel == "USB" && cancelRequested) return
             if (info != null && TransferState.progressName.isNotEmpty()) {
                 val t = TransferState.progressTotal
                 val pct = if (t > 0) (TransferState.progressDone * 100 / t).toInt() else 0
@@ -1267,12 +1427,12 @@ class TransferService : Service() {
         if (h < 0) return false
         val eng = engine ?: return false
         val listed = TransferState.objects.firstOrNull { it.handle == h } ?: return false
-        val dir = File(cacheDir, "view").apply { mkdirs() }
+        val dir = if (listed.usbSlot > 0) UsbMedia.viewDirectory(cacheDir, listed) else File(cacheDir, "view").apply { mkdirs() }
         try {
             // 3 Nov: three videos opened and dropped within 10 s, and the X-M5 stopped answering the next one.
             // After a transfer left half way, give the camera a moment before reading another big file.
             val since = System.currentTimeMillis() - viewCancelledAt
-            if (since < 1500) {
+            if (listed.usbSlot == 0 && since < 1500) {
                 try {
                     Thread.sleep(1500 - since)
                 } catch (e: InterruptedException) {
@@ -1345,12 +1505,27 @@ class TransferService : Service() {
                 if (!Previews.applies(info)) continue
                 val cached = Previews.get(info)
                 if (cached != null) {
+                    // A grid request may have produced the image while the viewer request was queued.
+                    if (info.usbSlot > 0) {
+                        TransferState.previewVersion++
+                        TransferState.publish()
+                        continue
+                    }
                     // kept from an earlier connection: its EXIF still tells how to turn the thumbnail
                     if (Orient.known(info) == 0 && learnOrientation(info, headOf(cached))) TransferState.publish()
                     continue
                 }
                 val k = Previews.key(info)
                 if (k in TransferState.previewMissing) continue
+                if (info.usbSlot > 0) {
+                    if (TransferState.deleting) return any
+                    any = true
+                    val file = usbMedia?.preview(info)
+                    if (file != null) TransferState.previewVersion++
+                    else TransferState.previewMissing = TransferState.previewMissing + k
+                    TransferState.publish()
+                    continue
+                }
                 if (!pacePreview()) return any
                 if (pendingPreviews.get() != null) break // the user moved on while we waited
                 any = true
@@ -1397,7 +1572,7 @@ class TransferService : Service() {
     }
 
     private fun scheduleThumbs() {
-        if (listing || !TransferState.connected) return // served by the listing between two groups
+        if (listing || TransferState.deleting || !TransferState.connected) return
         if (engine == null || !thumbScheduled.compareAndSet(false, true)) return
         try {
             io.execute {
@@ -1424,13 +1599,24 @@ class TransferService : Service() {
         var any = false
         val preferFuji = TransferState.connectionLabel != "USB" // XApp uses 0x9055 over Wi-Fi, GetThumb over USB
         for (n in 0 until 8) {
-            if (!TransferState.connected || engine !== eng) return any
-            val info = Thumbs.next() ?: return any
+            if (!TransferState.connected || engine !== eng || TransferState.deleting) return any
+            val quick = Thumbs.next()
+            val info = quick ?: (if (!preferFuji) Thumbs.nextUpgrade() else null) ?: return any
             any = true
             val t0 = System.currentTimeMillis()
             try {
-                val bytes = eng.thumbnail(info, preferFuji, listing)
-                Thumbs.deliver(info, bytes)
+                if (!preferFuji && info.usbSlot > 0) {
+                    val media = usbMedia ?: return any
+                    val bytes = if (quick != null) media.quick(info) else media.detail(info)
+                    if (!TransferState.connected || engine !== eng) return any
+                    if (quick != null) Thumbs.usbQuick(info, bytes) else Thumbs.deliver(info, bytes)
+                    DebugLog.detail("USB thumb ${if (quick != null) "quick" else "detail"} handle=${info.handle} " +
+                        "bytes=${bytes?.size ?: 0} ms=${System.currentTimeMillis() - t0}")
+                    if (quick == null || pendingPreviews.get() != null || pendingView.get() >= 0 ||
+                        pendingDownloads.isNotEmpty()) return true
+                    continue
+                }
+                Thumbs.deliver(info, eng.thumbnail(info, preferFuji, listing))
                 if (listing) DebugLog.add("  miniatura ${info.filename}: ${System.currentTimeMillis() - t0} ms")
             } catch (e: IOException) {
                 DebugLog.add("  miniatura ${info.filename} fallita dopo ${System.currentTimeMillis() - t0} ms: ${e.message}")
@@ -1446,7 +1632,7 @@ class TransferService : Service() {
     }
 
     // Name + date: the listing may carry placeholder sizes (XApp gallery mode), so the size is left out.
-    private fun doneKey(i: ObjectInfo) = "${i.filename}|${i.captureDate}"
+    private fun doneKey(i: ObjectInfo) = i.downloadKey()
 
     private fun markDone(i: ObjectInfo) {
         val set = prefs.getStringSet("done", emptySet())!!.toMutableSet()
@@ -1602,7 +1788,7 @@ class TransferService : Service() {
      */
     private fun saveToMediaStore(eng: TransferEngine, info: ObjectInfo): android.net.Uri {
         val resolver = contentResolver
-        val key = "${info.filename}|${info.captureDate}|${info.size}"
+        val key = "${info.downloadKey()}|${info.size}"
         var uri = pendingItem(key)?.takeIf { usable(it) }
         if (uri != null) {
             DebugLog.add("  ${info.filename}: riprendo nel file già iniziato")
@@ -1750,6 +1936,7 @@ class TransferService : Service() {
     }
 
     private fun teardown() {
+        stopUsbWatch()
         DebugLog.detail("chiusura della connessione (teardown)")
         DebugLog.wifiJoinedAt = 0L
         joining?.completeExceptionally(IOException(getString(R.string.ex_cancelled)))
@@ -1757,6 +1944,7 @@ class TransferService : Service() {
         closeBle()
         engine?.close() // last: it waits for a connection in progress, which the steps above make fail
         engine = null
+        usbMedia = null
         blePairing = null
         releaseLocks()
         TransferState.connected = false
