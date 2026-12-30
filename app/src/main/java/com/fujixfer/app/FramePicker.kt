@@ -73,7 +73,7 @@ internal fun FramePicker(
             Box(Modifier.fillMaxSize().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
                 if (failed) Text(stringResource(R.string.frame_image_error))
                 else if (theme.image != null && backdrop == null) LightRing(Modifier.size(28.dp))
-                else Canvas(Modifier.aspectRatio(100f / PhotoFrame.height(image)).shadow(6.dp)) {
+                else Canvas(Modifier.aspectRatio(100f / PhotoFrame.height(image, theme)).shadow(6.dp)) {
                     drawIntoCanvas {
                         FrameRenderer.draw(it.nativeCanvas, size.width, image, caption, FrameStyle(theme, info), font, backdrop)
                     }
@@ -83,8 +83,10 @@ internal fun FramePicker(
         Column(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             val count = themes.size.coerceAtLeast(1)
             Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                repeat(count.coerceAtMost(7)) { i ->
-                    val on = i == pager.currentPage
+                val visible = minOf(9, count)
+                val first = (pager.currentPage - visible / 2).coerceIn(0, count - visible)
+                repeat(visible) { i ->
+                    val on = first + i == pager.currentPage
                     Box(Modifier.size(width = if (on) 20.dp else 16.dp, height = 2.dp)
                         .background(if (on) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant))
                 }
@@ -104,7 +106,7 @@ internal fun FramePicker(
 @Composable
 internal fun FrameStyleDialog(style: FrameStyle, close: () -> Unit, select: (FrameStyle) -> Unit) {
     val context = LocalContext.current
-    val themes = remember { FrameThemes.all(context.getSharedPreferences("fuji", Context.MODE_PRIVATE)) }
+    val themes = remember { FrameThemes.visible(context.getSharedPreferences("fuji", Context.MODE_PRIVATE)) }
     val pager = rememberPagerState(initialPage = themes.indexOf(style.theme).coerceAtLeast(0)) { themes.size }
     var info by remember { mutableStateOf(style.info) }
     FujiBottomSheet(onDismiss = close) { dismiss ->
@@ -119,15 +121,17 @@ internal fun FrameStyleDialog(style: FrameStyle, close: () -> Unit, select: (Fra
                 GlassIconButton(onClick = { dismiss(null) }) { Icon(painterResource(R.drawable.ic_close), stringResource(R.string.close), Modifier.size(19.dp), tint = c.onSurface) }
             }
             FramePicker(themes, pager, Modifier.fillMaxWidth().height(300.dp), info)
-            FrameInfoControls(info) { info = it }
-            if (info.detail == FrameDetail.LOCATION) {
+            FrameInfoControls(info, themes[pager.currentPage]) { info = it }
+            if (!themes[pager.currentPage].plain && info.detail == FrameDetail.LOCATION) {
                 Text(stringResource(R.string.frame_gps_hint), color = c.onSurfaceVariant, style = type(11, 17), modifier = Modifier.padding(top = 4.dp))
             }
             Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 FujiButton(stringResource(R.string.cancel), { dismiss(null) }, Modifier.weight(1f), ButtonKind.Outlined, height = 48.dp)
                 FujiButton(stringResource(R.string.device_save), {
                     val picked = FrameStyle(themes[pager.currentPage], info)
-                    dismiss { select(picked) }
+                    dismiss {
+                        select(picked)
+                    }
                 }, Modifier.weight(1.3f), ButtonKind.Filled, enabled = !pager.isScrollInProgress, height = 48.dp)
             }
         }
@@ -135,7 +139,15 @@ internal fun FrameStyleDialog(style: FrameStyle, close: () -> Unit, select: (Fra
 }
 
 @Composable
-internal fun FrameInfoControls(info: FrameInfo, enabled: Boolean = true, update: (FrameInfo) -> Unit) {
+internal fun FrameInfoControls(info: FrameInfo, theme: FrameTheme, enabled: Boolean = true, update: (FrameInfo) -> Unit) {
+    if (theme.plain) {
+        Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
+            Text(stringResource(R.string.frame_border_only), style = type(12, 17),
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        return
+    }
+    val canEdit = enabled && info.detail != FrameDetail.NONE
     var editing by rememberSaveable { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(false) }
     val c = MaterialTheme.colorScheme
@@ -143,10 +155,10 @@ internal fun FrameInfoControls(info: FrameInfo, enabled: Boolean = true, update:
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(
             Modifier.weight(1f).height(40.dp).clip(shape).border(1.dp, c.outlineVariant, shape)
-                .clickable(enabled = enabled, role = Role.Button) { editing = true }.padding(horizontal = 10.dp),
+                .clickable(enabled = canEdit, role = Role.Button) { editing = true }.padding(horizontal = 10.dp),
             contentAlignment = Alignment.CenterStart,
         ) {
-            Text(info.text.ifBlank { stringResource(R.string.frame_lens) }, color = if (enabled) c.onSurface else c.onSurfaceVariant,
+            Text(if (info.detail == FrameDetail.NONE) stringResource(R.string.frame_border_only) else info.text.ifBlank { stringResource(R.string.frame_lens) }, color = if (canEdit) c.onSurface else c.onSurfaceVariant,
                 style = type(12, 17, medium = true), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Box(Modifier.weight(1f)) {

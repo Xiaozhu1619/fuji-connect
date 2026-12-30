@@ -40,6 +40,18 @@ public final class PhotoToolsTest {
         FrameCaption empty = new FrameCaption(null, null, null, Double.NaN, 0, -1, -1, null);
         check(empty.camera.isEmpty() && empty.lens.isEmpty() && empty.exposure.isEmpty()
                 && empty.time.isEmpty(), "no invented metadata");
+        check(cap.day.equals("2024.02.29") && partial.day.isEmpty() && empty.day.isEmpty(), "date-only precision");
+        for (int mask = 0; mask < 16; mask++) {
+            FrameCaption fields = new FrameCaption(null, null, null,
+                    (mask & 1) == 0 ? 0 : 35, (mask & 2) == 0 ? 0 : 1.4,
+                    (mask & 4) == 0 ? 0 : .004, (mask & 8) == 0 ? 0 : 160, null);
+            String[] labels = {"35mm", "ƒ/1.4", "1/250s", "ISO 160"};
+            java.util.List<String> expected = new java.util.ArrayList<>();
+            for (int bit = 0; bit < labels.length; bit++) if ((mask & (1 << bit)) != 0) expected.add(labels[bit]);
+            check(fields.exposure.equals(String.join("   ", expected)), "missing EXIF combination " + mask);
+        }
+        FrameCaption unknown = new FrameCaption("Unknown", "N/A", "-", 0, 0, 0, 65535, null);
+        check(unknown.camera.isEmpty() && unknown.lens.isEmpty() && unknown.exposure.isEmpty(), "skip placeholders");
         System.out.println("Device name and frame caption checks passed");
     }
 }

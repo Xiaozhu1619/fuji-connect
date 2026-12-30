@@ -126,7 +126,8 @@ class SettingsActivity : ToolActivity(), TransferState.Listener {
                 switch = enabled, onSwitch = { setFrameOption(AutoFrame.ENABLED, it) }))
             if (enabled) {
                 add(SettingRow(R.drawable.ic_appearance, getString(R.string.frame_style),
-                    listOf(style.theme.label(this@SettingsActivity), style.info.text, getString(style.info.detail.label))
+                    if (style.plain) style.theme.label(this@SettingsActivity) + " · " + getString(R.string.frame_plain)
+                    else listOf(style.theme.label(this@SettingsActivity), style.info.text, getString(style.info.detail.label))
                         .filter { it.isNotBlank() }.joinToString(" · "),
                     onClick = { frameStyleOpen = true }))
                 add(SettingRow(R.drawable.ic_photos, getString(R.string.frame_replace),

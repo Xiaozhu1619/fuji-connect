@@ -113,7 +113,7 @@ object Thumbs {
         disk.execute {
             try {
                 val f = fileFor(k)
-                val bmp = if (f != null && f.exists()) decode(f.readBytes(), i) else null
+                val bmp = if (f != null && f.exists()) decode(f.readBytes(), i, normalized = i.usbSlot > 0) else null
                 if (bmp != null) {
                     if (i.usbSlot > 0) usb.show(k, bmp)
                     mem.put(k, bmp)
@@ -149,11 +149,26 @@ object Thumbs {
     /** Show even a small GetThumb response immediately. Only the final image goes to disk. */
     fun usbQuick(i: ObjectInfo, data: ByteArray?) {
         val k = key(i)
-        val bmp = data?.let { decode(it, i) }
+        // Cached USB previews have already passed through ImageDecoder.
+        val cached = Previews.applies(i) && Previews.get(i) != null
+        val bmp = data?.let { decode(it, i, normalized = cached) }
         if (bmp != null && minOf(bmp.width, bmp.height) >= 420) {
-            if (maxOf(bmp.width, bmp.height) >= 1200 && Previews.applies(i)) Previews.put(i, data)
-            store(i, data, bmp)
-            return
+            if (cached || !Previews.applies(i)) {
+                store(i, data, bmp)
+                return
+            }
+            // Keep disk USB tiles upright even after the preview is evicted.
+            val tag = Orient.of(data, 0)
+            if (tag > 0 || Orient.known(i) > 0 || bmp.height > bmp.width) {
+                if (maxOf(bmp.width, bmp.height) >= 1200 && (tag > 1 || Orient.known(i) <= 1))
+                    Previews.put(i, data)
+                val upright = if (tag <= 1 && Orient.known(i) <= 1 && i.height <= i.width) data else java.io.ByteArrayOutputStream().use { out ->
+                    if (bmp.compress(Bitmap.CompressFormat.JPEG, 95, out)) out.toByteArray() else null
+                }
+                store(i, upright, bmp)
+                return
+            }
+            // No EXIF on a landscape GetThumb: let the idle detail pass check the real image.
         }
         usb.show(k, bmp)
         synchronized(lock) { inFlight.remove(k) }
@@ -175,7 +190,7 @@ object Thumbs {
 
     /** Result from the camera; null data means "this file has no thumbnail". */
     fun deliver(i: ObjectInfo, data: ByteArray?) {
-        store(i, data, data?.let { decode(it, i) })
+        store(i, data, data?.let { decode(it, i, normalized = i.usbSlot > 0) })
     }
 
     private fun store(i: ObjectInfo, data: ByteArray?, bmp: Bitmap?) {
@@ -220,6 +235,14 @@ object Thumbs {
         mem.remove(key(i))
     }
 
+    // Keep non-neutral preview tags with their shot even after the preview LRU evicts the JPEG.
+    fun rememberOrientation(i: ObjectInfo, tag: Int) {
+        val k = key(i)
+        disk.execute {
+            runCatching { fileFor(k)?.let { File(it.path + ".orientation").writeBytes(byteArrayOf(tag.toByte())) } }
+        }
+    }
+
     /** New connection: forget pending work and earlier "no thumbnail" answers. */
     fun reset() {
         main.removeCallbacks(resumeUpgrades)
@@ -243,11 +266,11 @@ object Thumbs {
     private fun fileFor(k: String): File? {
         val d = dir ?: return null
         val h = MessageDigest.getInstance("SHA-1").digest(k.toByteArray()).joinToString("") { "%02x".format(it) }
-        return File(d, "$h.jpg")
+        return File(d, if (k.startsWith("usb2|")) "$h.upright.jpg" else "$h.jpg")
     }
 
     /** Upright (orientation from the thumbnail's own EXIF, else from the file's, see Orient), about 480 px. */
-    private fun decode(data: ByteArray, i: ObjectInfo): Bitmap? {
+    private fun decode(data: ByteArray, i: ObjectInfo, normalized: Boolean): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
@@ -255,6 +278,25 @@ object Thumbs {
         while (bounds.outWidth / (sample * 2) >= 480 && bounds.outHeight / (sample * 2) >= 480) sample *= 2
         val b = BitmapFactory.decodeByteArray(data, 0, data.size, BitmapFactory.Options().apply { inSampleSize = sample })
             ?: return null
-        return Orient.apply(b, Orient.of(data, if (i.usbSlot > 0) 1 else Orient.known(i)))
+        if (normalized || !Previews.applies(i)) return b
+        val embedded = Orient.of(data, 0)
+        if (embedded <= 1 && i.usbSlot == 0 && Orient.known(i) == 0) {
+            // Recover EXIF after a restart without another camera request.
+            Previews.get(i)?.let { file ->
+                runCatching {
+                    val head = ByteArray(minOf(file.length(), 65536L).toInt())
+                    java.io.DataInputStream(file.inputStream()).use { it.readFully(head) }
+                    Orient.learn(i, head)
+                }
+            }
+        }
+        var shot = Orient.known(i)
+        if (shot == 0 && embedded <= 1) {
+            val sidecar = fileFor(key(i))?.let { File(it.path + ".orientation") }
+            if (sidecar != null && sidecar.length() == 1L)
+                shot = runCatching { sidecar.inputStream().use { it.read() } }.getOrDefault(0)
+        }
+        return Orient.apply(b, ThumbnailOrientation.resolve(embedded, shot, i.width, i.height,
+            b.width, b.height, normalized))
     }
 }

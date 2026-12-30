@@ -132,43 +132,38 @@ fun DisconnectSheet(info: DisconnectInfo, onStay: () -> Unit, onDisconnect: () -
     val c = MaterialTheme.colorScheme
     ModalBottomSheet(
         onDismissRequest = onStay, containerColor = c.surfaceContainer, contentColor = c.onSurface,
-        scrimColor = Color.Black.copy(alpha = 0.32f),
-        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        scrimColor = Color.Black.copy(alpha = .28f),
+        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
         dragHandle = null,
     ) {
-        Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(stringResource(R.string.disconnect_title, info.camera), color = c.onSurface, style = type(20, 28, medium = true))
-                Text(info.since, color = c.onSurfaceVariant, style = type(13, 19))
+        val model = DisplayNames.galleryModel(info.camera).takeUnless { it == "FUJIFILM" } ?: info.camera
+        Column(Modifier.fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = 12.dp, bottom = 22.dp)) {
+            Box(Modifier.align(Alignment.CenterHorizontally).width(36.dp).height(4.dp)
+                .background(c.outlineVariant, CircleShape))
+            Row(Modifier.padding(top = 22.dp, bottom = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(46.dp).background(c.surfaceContainerHigh, CircleShape),
+                    contentAlignment = Alignment.Center) {
+                    Icon(painterResource(if (info.usb) R.drawable.ic_usb else R.drawable.ic_wifi),
+                        null, Modifier.size(23.dp), tint = c.onSurface)
+                }
+                Column(Modifier.padding(start = 14.dp).weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(stringResource(R.string.disconnect_title, model), style = type(19, 26, medium = true))
+                    Text(info.since, color = c.onSurfaceVariant, style = type(12, 18))
+                }
             }
-            Column(Modifier.fillMaxWidth()) {
-                Box(Modifier.fillMaxWidth().height(1.dp).background(c.outlineVariant))
-                if (info.usb) Line(R.drawable.ic_usb, stringResource(R.string.disc_usb)) else Line(R.drawable.ic_wifi, stringResource(R.string.disc_wifi))
-                Box(Modifier.fillMaxWidth().height(1.dp).background(c.outlineVariant))
-                Line(R.drawable.ic_retry, stringResource(R.string.disc_again))
-                Box(Modifier.fillMaxWidth().height(1.dp).background(c.outlineVariant))
+            Column(Modifier.fillMaxWidth().background(c.surfaceContainerHigh, RoundedCornerShape(14.dp))
+                .padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(stringResource(if (info.usb) R.string.disc_usb else R.string.disc_wifi),
+                    color = c.onSurface, style = type(14, 21))
+                Text(stringResource(R.string.disc_again), color = c.onSurfaceVariant, style = type(13, 20))
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GroupButton(
-                    stringResource(R.string.disconnect_short), container = Color.Transparent, content = c.onSurface,
-                    onClick = onDisconnect, modifier = Modifier.weight(1f).border(1.dp, c.outlineVariant, RoundedCornerShape(8.dp)),
-                    height = 50.dp, textSize = 14,
-                )
-                GroupButton(
-                    stringResource(R.string.stay_connected), container = c.primary, content = c.onPrimary,
-                    onClick = onStay, modifier = Modifier.weight(1f), height = 50.dp, textSize = 14,
-                )
+            Row(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                FujiButton(stringResource(R.string.disconnect_short), onDisconnect, Modifier.weight(1f),
+                    ButtonKind.Outlined, height = 48.dp, contentColor = c.error, shape = RoundedCornerShape(14.dp))
+                FujiButton(stringResource(R.string.stay_connected), onStay, Modifier.weight(1f),
+                    ButtonKind.Filled, height = 48.dp, shape = RoundedCornerShape(14.dp))
             }
         }
-    }
-}
-
-@Composable
-private fun Line(icon: Int, text: String) {
-    val c = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().padding(vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(painterResource(icon), null, Modifier.size(18.dp), tint = c.onSurfaceVariant)
-        Text(text, Modifier.padding(start = 10.dp), color = c.onSurface, style = type(13, 19))
     }
 }
 

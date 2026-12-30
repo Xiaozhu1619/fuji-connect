@@ -80,7 +80,8 @@ internal object AutoFrame {
 
     fun style(prefs: SharedPreferences): FrameStyle {
         val selected = FrameThemes.selected(prefs, automatic = true)
-        val theme = FrameThemes.all(prefs).firstOrNull { it.id == selected } ?: FrameThemes.defaults.first()
+        val visible = FrameThemes.visible(prefs)
+        val theme = visible.firstOrNull { it.id == selected } ?: visible.first()
         return FrameStyle(theme, FrameInfo.read(prefs, automatic = true))
     }
 

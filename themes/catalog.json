@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "themes": [
+    {"id":"peach-mist","version":1,"name":"桃雾","start":"F0E2D9","end":"FFF7EF","motif":"spring"},
+    {"id":"pine","version":1,"name":"深林","start":"172F32","end":"334E45","motif":"summer"},
+    {"id":"blue-hour","version":1,"name":"蓝调时刻","start":"192137","end":"3D506D","motif":"winter"}
+  ]
+}

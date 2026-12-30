@@ -175,7 +175,7 @@ fun GalleryTop(ui: GalleryTopUi, a: GalleryTopActions) {
         if (ui.working) {
             Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    LightRing(Modifier.padding(end = 9.dp).size(18.dp), ui.workProgress / 1000f)
+                    PhotoProgress(Modifier.padding(end = 9.dp).size(18.dp), ui.workProgress / 1000f)
                     Text(ui.workLabel, Modifier.weight(1f), color = c.onSurfaceVariant, style = type(12, 16), maxLines = 1)
                     Text(ui.workCount, color = c.onSurfaceVariant, style = type(12, 16, medium = true))
                 }

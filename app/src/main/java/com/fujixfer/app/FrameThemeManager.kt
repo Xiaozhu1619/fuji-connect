@@ -18,6 +18,13 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.draw.shadow
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -91,7 +98,7 @@ class FrameThemeActivity : ToolActivity() {
         }
         val c = MaterialTheme.colorScheme
         FrameThemeManager(
-            themes,
+            themes, prefs, { themes = FrameThemes.all(prefs) },
             close = { finish() },
             onAdd = { openEditor(null) },
             onEdit = { openEditor(it.id) },
@@ -141,53 +148,186 @@ class FrameThemeEditorActivity : ToolActivity() {
 
 @Composable
 private fun FrameThemeManager(
-    themes: List<FrameTheme>, close: () -> Unit, onAdd: () -> Unit,
+    themes: List<FrameTheme>, prefs: SharedPreferences, reload: () -> Unit, close: () -> Unit, onAdd: () -> Unit,
     onEdit: (FrameTheme) -> Unit, onDelete: (FrameTheme) -> Unit,
 ) {
-    val custom = themes.filter { it.id.startsWith("user:") }
     val c = MaterialTheme.colorScheme
-    Box(Modifier.fillMaxSize().background(c.background)) {
-        Column(Modifier.fillMaxSize()) {
-            ScreenBar(stringResource(R.string.frame_manage), close)
-            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
-                Text(stringResource(R.string.frame_manage), color = c.onSurfaceVariant, style = type(11, 16, medium = true))
-                Text(stringResource(R.string.frame_manage_hint), Modifier.padding(top = 5.dp, bottom = 10.dp),
-                    color = c.onSurfaceVariant, style = type(12, 19))
-                Box(Modifier.fillMaxWidth().height(1.dp).background(c.outlineVariant))
-                custom.forEach { theme ->
-                    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Row(Modifier.weight(1f).clickable { onEdit(theme) }, verticalAlignment = Alignment.CenterVertically) {
-                            if (theme.image != null) {
-                                Box(Modifier.size(width = 44.dp, height = 54.dp).clip(RoundedCornerShape(2.dp)).background(c.surfaceContainerHigh),
-                                    contentAlignment = Alignment.Center) {
-                                    Icon(painterResource(R.drawable.ic_photos), stringResource(R.string.frame_image), Modifier.size(20.dp), tint = c.onSurfaceVariant)
-                                }
-                            } else {
-                                Box(Modifier.size(width = 44.dp, height = 54.dp).clip(RoundedCornerShape(2.dp))
-                                    .background(Color(theme.color)).border(1.dp, c.outlineVariant, RoundedCornerShape(2.dp)))
-                            }
-                            Column(Modifier.padding(start = 12.dp)) {
-                                Text(theme.name, color = c.onSurface, style = type(14, 20, medium = true), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(
-                                    if (theme.image != null) stringResource(R.string.frame_image)
-                                    else "纯色 · #" + theme.color.toUInt().toString(16).takeLast(6).uppercase(),
-                                    color = c.onSurfaceVariant, style = type(11, 16),
-                                )
-                            }
-                        }
-                        GlassIconButton(onClick = { onDelete(theme) }) {
-                            Icon(painterResource(R.drawable.ic_delete), stringResource(R.string.frame_delete), Modifier.size(18.dp), tint = c.onSurfaceVariant)
-                        }
-                        Icon(painterResource(R.drawable.ic_chevron_right), null, Modifier.size(15.dp), tint = c.outlineVariant)
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var cloud by remember { mutableStateOf(false) }
+    var catalog by remember { mutableStateOf<ThemeCatalog.Result?>(null) }
+    var hidden by remember(themes) { mutableStateOf(FrameThemes.hidden(prefs)) }
+    val sample = remember { android.graphics.BitmapFactory.decodeResource(context.resources, R.drawable.frame_sample, android.graphics.BitmapFactory.Options().apply { inSampleSize = 2 }) }
+    val localGrid = rememberLazyGridState()
+    val cloudGrid = rememberLazyGridState()
+    val grid = if (cloud) cloudGrid else localGrid
+    var drag by remember { mutableStateOf<String?>(null) }
+    var center by remember { mutableStateOf(Offset.Zero) }
+    val current by rememberUpdatedState(themes)
+    val latestHidden by rememberUpdatedState(hidden)
+    fun move(from: Int, to: Int) {
+        if (from !in current.indices || to !in current.indices || from == to) return
+        val order = current.toMutableList()
+        order.add(to, order.removeAt(from))
+        FrameThemes.arrange(prefs, order, latestHidden)
+        reload()
+    }
+    fun fetch() {
+        catalog = null
+        scope.launch { catalog = withContext(Dispatchers.IO) { ThemeCatalog.fetch(context) } }
+    }
+    BackHandler(cloud) { cloud = false }
+    Column(Modifier.fillMaxSize().background(c.background)) {
+        ScreenBar(stringResource(if (cloud) R.string.catalog_title else R.string.frame_manage)) {
+            if (cloud) cloud = false else close()
+        }
+        val source = catalog
+        val list = if (cloud) source?.entries.orEmpty().map { it.theme } else themes
+        Text(stringResource(when {
+            !cloud -> R.string.frame_manage_hint
+            source == null -> R.string.catalog_loading
+            source.online -> R.string.catalog_online
+            else -> R.string.catalog_fallback
+        }), Modifier.padding(horizontal = 18.dp, vertical = 10.dp), style = type(12, 18), color = c.onSurfaceVariant)
+        LazyVerticalGrid(GridCells.Fixed(2), state = grid, modifier = Modifier.weight(1f),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            itemsIndexed(list, key = { _, theme -> theme.id }) { index, theme ->
+                val off = theme.id in hidden
+                var menu by remember { mutableStateOf(false) }
+                val dragging = drag == theme.id
+                fun position() = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key == theme.id }
+                fun middle() = position()?.let { Offset(it.offset.x + it.size.width / 2f, it.offset.y + it.size.height / 2f) } ?: Offset.Zero
+                val placement = if (dragging || cloud) Modifier else Modifier.animateItem(
+                    fadeInSpec = null, placementSpec = tween(230), fadeOutSpec = null)
+                Column(placement.zIndex(if (dragging) 2f else 0f).graphicsLayer {
+                    if (dragging) {
+                        val delta = center - middle()
+                        translationX = delta.x
+                        translationY = delta.y
+                        scaleX = 1.04f
+                        scaleY = 1.04f
                     }
-                    Box(Modifier.fillMaxWidth().height(1.dp).background(c.outlineVariant.copy(alpha = .65f)))
+                }.clip(RoundedCornerShape(16.dp)).background(c.surfaceContainer)) {
+                    val gesture = if (cloud) Modifier else Modifier.pointerInput(theme.id, hidden) {
+                        detectDragGesturesAfterLongPress(onDragStart = {
+                            center = middle()
+                            drag = theme.id
+                        }, onDragEnd = { drag = null }, onDragCancel = { drag = null }) { change, amount ->
+                            change.consume()
+                            center += amount
+                            val target = grid.layoutInfo.visibleItemsInfo.firstOrNull {
+                                center.x in it.offset.x.toFloat()..(it.offset.x + it.size.width).toFloat() &&
+                                    center.y in it.offset.y.toFloat()..(it.offset.y + it.size.height).toFloat()
+                            }
+                            if (target != null) move(current.indexOfFirst { it.id == theme.id }, target.index)
+                        }
+                    }
+                    Box(Modifier.fillMaxWidth().aspectRatio(1.03f).then(gesture), contentAlignment = Alignment.Center) {
+                        Box(Modifier.fillMaxSize().padding(start = 13.dp, end = 13.dp, top = 29.dp, bottom = 5.dp)
+                            .graphicsLayer { alpha = if (!cloud && off) .46f else 1f },
+                            contentAlignment = Alignment.Center) {
+                            ThemeMiniature(theme, sample)
+                        }
+                        PageCorner(index + 1, !cloud && off, Modifier.align(Alignment.TopStart))
+                    }
+                    Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(theme.label(context), Modifier.weight(1f), style = type(13, 19, medium = true),
+                            color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (cloud) {
+                            val installed = themes.find { it.id == theme.id }
+                            val ready = (installed?.revision ?: 0) >= theme.revision
+                            GlassTextButton({
+                                if (!ready) {
+                                    prefs.edit().putString(theme.id, source!!.entries[index].json).apply()
+                                    reload()
+                                }
+                            }) {
+                                Text(stringResource(when {
+                                    ready -> R.string.catalog_added
+                                    installed != null -> R.string.catalog_update
+                                    else -> R.string.catalog_add
+                                }), style = type(12, 17), color = if (ready) c.onSurfaceVariant else c.primary)
+                            }
+                        } else {
+                            val last = !off && themes.count { it.id !in hidden } == 1
+                            Box(Modifier.size(36.dp).clickable {
+                                if (last) android.widget.Toast.makeText(context, R.string.frame_keep_one, android.widget.Toast.LENGTH_SHORT).show()
+                                else {
+                                    hidden = if (off) hidden - theme.id else hidden + theme.id
+                                    FrameThemes.arrange(prefs, themes, hidden)
+                                }
+                            }, contentAlignment = Alignment.Center) {
+                                Icon(painterResource(if (off) R.drawable.ic_eye_off else R.drawable.ic_eye),
+                                    stringResource(if (off) R.string.frame_show else R.string.frame_hide),
+                                    Modifier.size(18.dp), tint = if (off) c.onSurfaceVariant else c.onSurface)
+                            }
+                            Box {
+                                Box(Modifier.size(34.dp).clickable { menu = true }, contentAlignment = Alignment.Center) {
+                                    Icon(painterResource(R.drawable.ic_more), stringResource(R.string.sky_more), Modifier.size(18.dp))
+                                }
+                                DropdownMenu(menu, { menu = false }) {
+                                    if (index > 0) DropdownMenuItem({ Text(stringResource(R.string.frame_first)) }, { menu = false; move(index, 0) })
+                                    if (index > 0) DropdownMenuItem({ Text(stringResource(R.string.frame_prev)) }, { menu = false; move(index, index - 1) })
+                                    if (index < list.lastIndex) DropdownMenuItem({ Text(stringResource(R.string.frame_next)) }, { menu = false; move(index, index + 1) })
+                                    if (theme.id.startsWith("user:")) DropdownMenuItem({ Text(stringResource(R.string.frame_edit)) }, { menu = false; onEdit(theme) })
+                                    if (theme.id.startsWith("user:") || theme.id.startsWith("cloud:"))
+                                        DropdownMenuItem({ Text(stringResource(R.string.frame_delete), color = c.error) }, { menu = false; onDelete(theme) })
+                                }
+                            }
+                        }
+                    }
                 }
             }
-            Box(Modifier.fillMaxWidth().padding(start = 18.dp, top = 8.dp, end = 18.dp, bottom = 16.dp)) {
-                FujiButton(stringResource(R.string.frame_add), onAdd, Modifier.fillMaxWidth(),
-                    kind = ButtonKind.Filled, height = 50.dp, icon = R.drawable.ic_plus)
+        }
+        Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (cloud) {
+                FujiButton(stringResource(R.string.catalog_retry), { fetch() }, Modifier.weight(1f), ButtonKind.Outlined, enabled = source != null)
+                FujiButton(stringResource(R.string.frame_manage), { cloud = false }, Modifier.weight(1f), ButtonKind.Filled, height = 46.dp)
+            } else {
+                FujiButton(stringResource(R.string.catalog_title), { cloud = true; fetch() }, Modifier.weight(1f), ButtonKind.Outlined)
+                FujiButton(stringResource(R.string.frame_add), onAdd, Modifier.weight(1f), ButtonKind.Filled, height = 46.dp, icon = R.drawable.ic_plus)
             }
         }
+    }
+}
+
+@Composable
+private fun PageCorner(number: Int, hidden: Boolean, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val edge = if (number < 100) 46.dp else 54.dp
+    Box(modifier.size(edge).graphicsLayer { alpha = if (hidden) .52f else 1f }) {
+        Canvas(Modifier.fillMaxSize()) {
+            val side = size.width
+            fun corner(length: Float) = androidx.compose.ui.graphics.Path().apply {
+                moveTo(0f, 0f)
+                lineTo(length, 0f)
+                lineTo(0f, length)
+                close()
+            }
+            drawPath(corner(side), colors.onSurface.copy(alpha = .12f))
+            drawPath(corner(side - 2.dp.toPx()), colors.inverseSurface)
+            drawLine(colors.inverseOnSurface.copy(alpha = .24f),
+                Offset(0f, side - 4.dp.toPx()), Offset(side - 4.dp.toPx(), 0f), .6.dp.toPx())
+        }
+        Text(number.toString().padStart(2, '0'), Modifier.padding(start = 8.dp, top = 6.dp),
+            color = colors.inverseOnSurface, maxLines = 1,
+            style = type(11, 15, medium = true).copy(fontFeatureSettings = "tnum"))
+    }
+}
+
+@Composable
+private fun ThemeMiniature(theme: FrameTheme, image: Bitmap) {
+    val context = LocalContext.current
+    val font = remember { appTypeface(context.resources) }
+
+    val caption = remember { FrameCaption("FUJIFILM", "X-T5", "XF35mmF1.4 R", 35.0, 5.6, .004, 125, "2026:10:08 06:32:00") }
+    val backdrop by androidx.compose.runtime.produceState<Bitmap?>(null, theme) {
+        value = withContext(Dispatchers.IO) { runCatching { FrameBackdrop.load(context, theme, 4) }.getOrNull() }
+    }
+    Canvas(Modifier.aspectRatio(100f / PhotoFrame.height(image, theme)).shadow(4.dp)) {
+        drawIntoCanvas { FrameRenderer.draw(it.nativeCanvas, size.width, image, caption, FrameStyle(theme, FrameInfo()), font, backdrop) }
     }
 }
 

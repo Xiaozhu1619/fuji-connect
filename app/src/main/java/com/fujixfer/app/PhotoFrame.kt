@@ -15,7 +15,7 @@ internal data class FramePhoto(val uri: Uri, val preview: Bitmap, val caption: F
 internal object PhotoFrame {
     const val INSET = 1.8f
     const val FOOTER = 9.4f
-    private const val IMAGE_FRACTION = 1f - 2f * INSET / 100f
+
     const val FOLDER = "Pictures/Fuji-Connect/Frames"
 
     fun open(resolver: ContentResolver, uri: Uri, location: Boolean) =
@@ -28,25 +28,26 @@ internal object PhotoFrame {
         val original = if (location && uri.authority == MediaStore.AUTHORITY)
             read(MediaStore.setRequireOriginal(uri)) else null
         val exif = original ?: read(uri)
-        fun tag(key: String) = exif?.getAttribute(key)
-        fun number(key: String) = exif?.getAttributeDouble(key, 0.0) ?: 0.0
+        fun tag(key: String) = runCatching { exif?.getAttribute(key) }.getOrNull()
+        fun number(key: String) = runCatching { exif?.getAttributeDouble(key, 0.0) }.getOrNull() ?: 0.0
         return FrameCaption(tag(ExifInterface.TAG_MAKE), tag(ExifInterface.TAG_MODEL),
             tag(ExifInterface.TAG_LENS_MODEL), number(ExifInterface.TAG_FOCAL_LENGTH),
             number(ExifInterface.TAG_F_NUMBER), number(ExifInterface.TAG_EXPOSURE_TIME),
-            exif?.getAttributeInt(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY, 0) ?: 0,
+            number(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY).toInt(),
             tag(ExifInterface.TAG_DATETIME_ORIGINAL),
             if (location) runCatching { exif?.latLong }.getOrNull() else null)
     }
 
     // ImageDecoder applies EXIF rotation and mirroring. Reserve space for source plus framed copy.
-    private fun decode(resolver: ContentResolver, uri: Uri, preview: Boolean): Bitmap =
+    private fun decode(resolver: ContentResolver, uri: Uri, preview: Boolean, theme: FrameTheme = FrameThemes.defaults.first()): Bitmap =
         ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { decoder, info, _ ->
             val w = info.size.width
             val h = info.size.height
             val heap = Runtime.getRuntime()
             val free = heap.maxMemory() - (heap.totalMemory() - heap.freeMemory())
-            val outputWidth = w.toDouble() / IMAGE_FRACTION
-            val outputPixels = outputWidth * (h + outputWidth * (INSET + FOOTER) / 100)
+            val aspect = h.toFloat() / w
+            val outputWidth = w.toDouble() / theme.fraction(aspect)
+            val outputPixels = outputWidth * (h + outputWidth * (theme.top(aspect) + theme.base(aspect)) / 100)
             val bytes = 4.0 * (w.toDouble() * h + outputPixels)
             val scale = if (preview) 1440.0 / max(w, h)
                 else min(10000.0 / max(w, h), sqrt(free.coerceAtLeast(0) * .62 / bytes))
@@ -56,7 +57,10 @@ internal object PhotoFrame {
             decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
         }
 
-    fun height(photo: Bitmap) = INSET + (100f - 2 * INSET) * photo.height / photo.width + FOOTER
+    fun height(photo: Bitmap, theme: FrameTheme) : Float {
+        val aspect = photo.height.toFloat() / photo.width
+        return theme.top(aspect) + 100f * theme.fraction(aspect) * aspect + theme.base(aspect)
+    }
 
     @Synchronized
     fun save(context: Context, input: Uri, style: FrameStyle, original: DownloadedPhoto? = null,
@@ -66,13 +70,13 @@ internal object PhotoFrame {
             check(input == it.uri)
             FrameTarget.read(resolver, it)
         }
-        val caption = caption(resolver, input, style.info.detail == FrameDetail.LOCATION)
+        val caption = if (style.plain) null else caption(resolver, input, style.info.detail == FrameDetail.LOCATION)
         val font = appTypeface(context.resources)
         val backdrop = batchBackdrop ?: FrameBackdrop.load(context, style.theme)
-        val source = decode(resolver, input, false)
+        val source = decode(resolver, input, false, style.theme)
         val result = try {
-            val width = (source.width / IMAGE_FRACTION).roundToInt()
-            val height = ceil(width * height(source) / 100f).toInt()
+            val width = (source.width / style.theme.fraction(source.height.toFloat() / source.width)).roundToInt()
+            val height = ceil(width * height(source, style.theme) / 100f).toInt()
             Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
                 // The rounded output height can leave a fractional row outside the layout.
                 it.eraseColor(FrameRenderer.background(style))

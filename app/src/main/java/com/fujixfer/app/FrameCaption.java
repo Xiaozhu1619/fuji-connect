@@ -9,7 +9,7 @@ import java.util.Locale;
 
 /** Only the fields printed on the frame. Never use the file date as a capture date. */
 final class FrameCaption {
-    final String camera, lens, exposure, time, location, modelName;
+    final String camera, lens, exposure, time, day, location, modelName;
     final boolean fuji;
 
     FrameCaption(String make, String model, String lens, double focal, double aperture,
@@ -34,9 +34,10 @@ final class FrameCaption {
             boolean fraction = seconds <= 0.5 && Math.abs(reciprocal - Math.round(reciprocal)) < .02;
             parts.add(fraction || seconds < .1 ? "1/" + Math.round(reciprocal) + "s" : number(seconds) + "s");
         }
-        if (iso > 0 && iso < 10000000) parts.add("ISO " + iso);
+        if (iso > 0 && iso != 65535 && iso < 10000000) parts.add("ISO " + iso);
         exposure = String.join("   ", parts);
         time = captureTime(date);
+        day = time.isEmpty() ? "" : time.substring(0, 10);
     }
 
     static String coordinates(double[] gps) {
@@ -49,6 +50,7 @@ final class FrameCaption {
     private static String clean(String s) {
         if (s == null) return "";
         String text = s.replaceAll("[\\p{Cntrl}\\s]+", " ").trim();
+        if (text.equals("-") || text.equalsIgnoreCase("unknown") || text.equalsIgnoreCase("n/a")) return "";
         return text.length() > 42 ? text.substring(0, 41) + "…" : text;
     }
 

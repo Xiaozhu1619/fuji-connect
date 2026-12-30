@@ -82,4 +82,21 @@ internal fun LightRing(
     }
 }
 
+/** Filled sector for reading photos. The fraction is the same value used by the item counter. */
+@Composable
+internal fun PhotoProgress(modifier: Modifier, fraction: Float? = null) {
+    val ink = androidx.compose.material3.MaterialTheme.colorScheme.onSurface
+    val value = fraction?.coerceIn(0f, 1f)
+    val sweep = animateFloatAsState(value ?: .32f, tween(180), label = "read photos")
+    val spin = if (value == null) rememberInfiniteTransition(label = "photo").animateFloat(
+        0f, 360f, infiniteRepeatable(tween(950, easing = LinearEasing)), label = "reading"
+    ) else null
+    Canvas(modifier.semantics {
+        progressBarRangeInfo = if (value == null) ProgressBarRangeInfo.Indeterminate else ProgressBarRangeInfo(value, 0f..1f)
+    }) {
+        drawCircle(ink.copy(alpha = .13f))
+        drawArc(ink, -90f + (spin?.value ?: 0f), sweep.value * 360f, useCenter = true)
+    }
+}
+
 internal val dayRing = Brush.sweepGradient(listOf(Color.Transparent, opticalInk))

@@ -1,6 +1,10 @@
 package com.fujixfer.app
 
 import android.Manifest
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import android.content.pm.PackageManager
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
@@ -15,7 +19,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.activity.compose.BackHandler
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -38,6 +42,11 @@ internal class FrameModel(app: Application) : AndroidViewModel(app) {
     var error by mutableIntStateOf(0)
     var saved by mutableStateOf<Uri?>(null)
         private set
+
+    fun showSample() {
+        photo = null
+        clearResult()
+    }
 
     fun clearResult() {
         saved = null
@@ -102,15 +111,32 @@ class PhotoFrameActivity : ToolActivity() {
             }
         }
         val photo = model.photo
-        var themes by remember { mutableStateOf(FrameThemes.all(prefs)) }
+        val goBack = { if (photo == null) finish() else if (!model.busy) model.showSample() }
+        BackHandler(photo != null) { goBack() }
+        var themes by remember { mutableStateOf(FrameThemes.visible(prefs)) }
         val themesLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-            themes = FrameThemes.all(prefs)
+            themes = FrameThemes.visible(prefs)
             model.clearResult()
         }
         val pager = key(themes) {
             val initial = FrameThemes.selected(prefs, automatic = false)
             rememberPagerState(themes.indexOfFirst { it.id == initial }.coerceAtLeast(0)) { themes.size }
         }
+        val style = FrameStyle(themes[pager.currentPage], info)
+        val plain = style.plain
+        fun downloadStyle() = if (prefs.getBoolean(AutoFrame.ENABLED, false)) AutoFrame.style(prefs) else null
+        var download by remember(prefs) { mutableStateOf(downloadStyle()) }
+        DisposableEffect(prefs) {
+            val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                if (key == AutoFrame.ENABLED || key?.startsWith("autoFrame") == true)
+                    download = downloadStyle()
+            }
+            prefs.registerOnSharedPreferenceChangeListener(listener)
+            onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+        }
+        val applied = download?.let { saved ->
+            saved.theme.id == style.theme.id && (saved.info == info || (saved.plain && plain))
+        } == true
         val colors = MaterialTheme.colorScheme
         LaunchedEffect(pager.currentPage, info) { model.clearResult() }
         LaunchedEffect(themes, pager.settledPage) {
@@ -118,7 +144,7 @@ class PhotoFrameActivity : ToolActivity() {
         }
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
             Box(Modifier.fillMaxWidth()) {
-                ScreenBar(stringResource(R.string.frame_title)) { finish() }
+                ScreenBar(stringResource(R.string.frame_title)) { goBack() }
                 Box(Modifier.align(Alignment.CenterEnd).padding(end = 8.dp)) {
                     GlassTextButton({ themesLauncher.launch(Intent(this@PhotoFrameActivity, FrameThemeActivity::class.java)) }) {
                         Text(stringResource(R.string.frame_themes), color = if (model.busy || pager.isScrollInProgress) colors.onSurfaceVariant else colors.onSurface)
@@ -127,7 +153,7 @@ class PhotoFrameActivity : ToolActivity() {
             }
             FramePicker(themes, pager, Modifier.fillMaxWidth().weight(1f), info, photo, !model.busy)
             Box(Modifier.padding(horizontal = 18.dp)) {
-                FrameInfoControls(info, !model.busy) { next ->
+                FrameInfoControls(info, themes[pager.currentPage], !model.busy) { next ->
                     info = next
                     next.save(prefs, automatic = false)
                     if (next.detail == FrameDetail.LOCATION && photo?.caption?.location.isNullOrEmpty()) {
@@ -140,14 +166,17 @@ class PhotoFrameActivity : ToolActivity() {
 
             val busyH = 22.dp
             if (model.busy) {
-                Box(Modifier.fillMaxWidth().height(busyH), contentAlignment = Alignment.Center) { LightRing(Modifier.size(18.dp)) }
+                Box(Modifier.fillMaxWidth().height(busyH), contentAlignment = Alignment.Center) { PhotoProgress(Modifier.size(18.dp)) }
             } else Spacer(Modifier.height(busyH))
             val saved = model.saved
             val hint = when {
                 model.busy -> stringResource(R.string.frame_busy)
                 model.error != 0 -> stringResource(model.error)
                 saved != null -> stringResource(R.string.frame_saved, PhotoFrame.FOLDER)
-                info.detail == FrameDetail.LOCATION && photo == null -> stringResource(R.string.frame_gps_hint)
+                photo == null && AutoFrame.overwriteAllowed(prefs) -> stringResource(R.string.frame_replace_sub)
+                photo == null && applied -> stringResource(R.string.frame_keep)
+                photo == null -> stringResource(R.string.frame_apply_hint)
+                plain -> stringResource(R.string.frame_note)
                 info.detail == FrameDetail.LOCATION && photo?.caption?.location.isNullOrBlank() ->
                     stringResource(R.string.frame_no_gps)
                 photo != null && photo.caption.camera.isBlank() && photo.caption.lens.isBlank() ->
@@ -163,9 +192,27 @@ class PhotoFrameActivity : ToolActivity() {
             Row(Modifier.fillMaxWidth().padding(start = 18.dp, top = 8.dp, end = 18.dp, bottom = 14.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 FujiButton(stringResource(if (photo == null) R.string.frame_pick else R.string.frame_change),
-                    choose, Modifier.weight(1f), if (photo == null) ButtonKind.Filled else ButtonKind.Outlined,
+                    choose, Modifier.weight(1f), ButtonKind.Outlined,
                     enabled = !model.busy, height = 50.dp)
-                if (photo != null) {
+                if (photo == null) {
+                    val depth by animateFloatAsState(if (applied) 1f else 0f, label = "download style")
+                    FujiButton(stringResource(if (applied) R.string.frame_applied else R.string.frame_apply_download), {
+                        val theme = themes[pager.currentPage]
+                        FrameThemes.choose(prefs, theme, automatic = true)
+                        info.save(prefs, automatic = true)
+                        val edit = prefs.edit()
+                        if (!prefs.getBoolean(AutoFrame.ENABLED, false)) edit.putBoolean(AutoFrame.OVERWRITE, false)
+                        edit.putBoolean(AutoFrame.ENABLED, true).apply()
+                    }, Modifier.weight(1f).semantics { selected = applied }.graphicsLayer {
+                        scaleX = 1f - depth * .035f
+                        scaleY = 1f - depth * .055f
+                        translationY = depth * 1.dp.toPx()
+                    }.background(if (applied) colors.surfaceContainerHigh else androidx.compose.ui.graphics.Color.Transparent,
+                        RoundedCornerShape(8.dp)),
+                        if (applied) ButtonKind.Tonal else ButtonKind.Filled,
+                        contentColor = if (applied) colors.onSurface else null,
+                        enabled = !applied && !model.busy && !pager.isScrollInProgress, height = 50.dp, compact = true)
+                } else {
                     FujiButton(stringResource(R.string.frame_export),
                         { model.save(FrameStyle(themes[pager.currentPage], info)) }, Modifier.weight(1f),
                         ButtonKind.Filled, enabled = !model.busy && !pager.isScrollInProgress, height = 50.dp)

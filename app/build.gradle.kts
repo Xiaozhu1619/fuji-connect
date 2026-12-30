@@ -5,6 +5,7 @@ plugins {
 }
 
 android {
+    sourceSets.getByName("main").assets.srcDir(rootProject.file("themes"))
     namespace = "com.fujixfer.app"
     compileSdk = 36 // Media3 1.10 asks for 36; targetSdk stays 35 (no behaviour change)
     // Both languages are available without network access, including on older Android versions.
@@ -14,8 +15,8 @@ android {
         applicationId = "com.fujisuper.transfer"
         minSdk = 29
         targetSdk = 35
-        versionCode = 77
-        versionName = "1.2.0"
+        versionCode = 82
+        versionName = "1.3.0"
         // Only the phone's ABI: MapLibre and the FFmpeg of NextLib ship native code for 4 ABIs each.
         ndk { abiFilters += listOf("arm64-v8a") }
     }

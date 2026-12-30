@@ -33,8 +33,8 @@ internal object FrameBackdrop {
     private fun file(context: Context, key: String) =
         File(context.getDir("frame-images", Context.MODE_PRIVATE), UUID.fromString(key).toString() + ".jpg")
 
-    fun load(context: Context, theme: FrameTheme): Bitmap? = when {
-        theme.image != null -> checkNotNull(BitmapFactory.decodeFile(file(context, theme.image).path))
+    fun load(context: Context, theme: FrameTheme, sample: Int = 1): Bitmap? = when {
+        theme.image != null -> checkNotNull(BitmapFactory.decodeFile(file(context, theme.image).path, BitmapFactory.Options().apply { inSampleSize = sample }))
         else -> null
     }
 

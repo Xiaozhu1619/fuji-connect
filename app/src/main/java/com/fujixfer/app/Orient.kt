@@ -33,6 +33,7 @@ object Orient {
         val o = of(jpeg, 0)
         if (o <= 0) return false
         learnt[Thumbs.key(i)] = o
+        if (o > 1) Thumbs.rememberOrientation(i, o)
         return true
     }
 
