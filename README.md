@@ -2,7 +2,7 @@
 
 用 Android 手机浏览富士相机里的照片和视频，选好后直接下载原文件。双卡机型可以分别查看两张卡，也可以按拍摄日期和文件类型筛选。
 
-[下载安装包](https://github.com/Xiaozhu1619/fuji-connect/releases/latest) · [更新日志](CHANGELOG.md) · [反馈问题](https://github.com/Xiaozhu1619/fuji-connect/issues)
+[下载安装包](https://github.com/Xiaozhu1619/fuji-connect/releases/latest) · [更新日志](CHANGELOG.md) · [仓库目录指南](docs/仓库目录指南.md) · [反馈问题](https://github.com/Xiaozhu1619/fuji-connect/issues)
 
 > 富士互联是免费、非商业的个人项目，使用 AI 辅助开发。相机连接、读卡和下载服务基于 [tiaxter 的 Fuji Transfer](https://github.com/tiaxter/fuji-transfer)。感谢原作者开放源码，让我们得以在此基础上加入双卡槽浏览、中文界面和新的相册交互。
 

@@ -18,3 +18,49 @@ dist/
 # IDE
 .idea/
 .DS_Store
+
+# Local agent notes and workspace state
+AGENTS.md
+MEMORY.md
+项目上下文.md
+.workbuddy/
+.codex/
+.agents/
+.research/
+.tools/
+.vscode/
+
+# Credentials and local configuration
+.env
+.env.*
+keystore/
+secrets/
+*.pem
+*.key
+*.pfx
+*.pk8
+keystore.properties
+signing.properties
+
+# Packages, diagnostic data and local copies
+*.aab
+*.apks
+*.aar
+*.zip
+*.7z
+*.rar
+*.log
+*.hprof
+*.trace
+*.db
+*.sqlite*
+*.bak
+*.tmp
+*.mp4
+*.mov
+*.raf
+*.heic
+logs/
+captures/
+backups/
+node_modules/
