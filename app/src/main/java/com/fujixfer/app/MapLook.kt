@@ -1,7 +1,5 @@
 package com.fujixfer.app
 
-import android.content.Context
-import android.content.res.Configuration
 import android.graphics.Color
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.layers.BackgroundLayer
@@ -55,9 +53,7 @@ object MapLook {
         "shield" in id || "oneway" in id || "pattern" in id || "casing" in id || "outline" in id ||
         "hillshade" in id || "natural_earth" in id
 
-    fun apply(context: Context, style: Style) {
-        val dark = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
+    fun apply(dark: Boolean, style: Style) {
         val p = if (dark) night else day
         fun c(hex: String) = Color.parseColor(hex)
         for (layer in style.layers) {

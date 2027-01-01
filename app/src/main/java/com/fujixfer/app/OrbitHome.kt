@@ -164,15 +164,15 @@ internal fun SkyButton(icon: Int, description: String, active: Boolean = false, 
 private val stages = listOf(R.drawable.sky_bt, R.drawable.sky_hotspot, R.drawable.sky_wifi, R.drawable.sky_album)
 
 @Composable
-private fun Lens(stage: ConnectingUi, morph: Float, linking: Boolean, finishing: Boolean, launch: Int, reveal: Boolean, modifier: Modifier) {
+private fun Lens(stage: ConnectingUi, morph: Float, linking: Boolean, finishing: Boolean, intro: Animatable<Float, AnimationVector1D>, reveal: Boolean, modifier: Modifier) {
     val c = MaterialTheme.colorScheme
     val lightTheme = !isSystemInDarkTheme()
     val markBase = if (lightTheme) Color(0xFF716D64) else Color(0xFFF2EFE8)
     val ink = c.onSurface
-    val intro = remember(launch) { Animatable(if (linking) 1f else 0f) }
-    LaunchedEffect(launch, reveal, linking) {
-        if (linking) intro.animateTo(1f, tween(220, easing = LinearOutSlowInEasing))
-        else if (reveal && intro.value < 1f) intro.animateTo(1f, tween(1500, easing = LinearOutSlowInEasing))
+    // Keep the reveal across tab switches and returns from the Android photo picker.
+    LaunchedEffect(reveal, linking) {
+        if (linking) intro.snapTo(1f)
+        else if (reveal && intro.value < 1f) intro.animateTo(1f, tween(960, easing = LinearOutSlowInEasing))
     }
     val progress = remember { Animatable(0f) }
     LaunchedEffect(linking, stage.step, stage.startedAt, finishing) {
@@ -190,11 +190,9 @@ private fun Lens(stage: ConnectingUi, morph: Float, linking: Boolean, finishing:
     }
     Box(modifier, contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
-            val r = size.minDimension * (.47f - .017f * morph)
-            val track = (.8f + 9.2f * morph).dp.toPx()
             // quiet corner registration marks around the lens on the home screen
             if (morph < .6f) {
-                val mark = markBase.copy(alpha = .42f * (1f - morph))
+                val mark = markBase.copy(alpha = .42f * (1f - morph / .6f))
                 val inset = size.minDimension * .015f
                 val len = size.minDimension * .075f
                 val sw = 1.2.dp.toPx()
@@ -235,7 +233,7 @@ private fun Lens(stage: ConnectingUi, morph: Float, linking: Boolean, finishing:
             Column(Modifier.graphicsLayer { alpha = morph * morph; scaleX = morph; scaleY = morph },
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 Crossfade(if (finishing) R.drawable.ic_check else if (stage.usb) R.drawable.ic_usb else stages[stage.step],
-                    animationSpec = tween(360), label = "symbol") { id ->
+                    animationSpec = tween(220), label = "symbol") { id ->
                     Icon(painterResource(id), null, Modifier.size(54.dp), tint = ink)
                 }
                 val percent by remember { derivedStateOf { (progress.value * 100).toInt() } }
@@ -250,7 +248,8 @@ private fun Lens(stage: ConnectingUi, morph: Float, linking: Boolean, finishing:
 internal fun OrbitHome(
     ui: ConnectUi, ssid: String, onSsid: (String) -> Unit, pass: String, onPass: (String) -> Unit,
     a: ConnectActions, stage: ConnectingUi, linking: Boolean, finishing: Boolean, connected: Boolean,
-    launch: Int, reveal: Boolean, onReturn: () -> Unit, onDisconnect: () -> Unit, onCancel: () -> Unit,
+    live: Boolean, chooseMode: (Boolean) -> Unit,
+    intro: Animatable<Float, AnimationVector1D>, reveal: Boolean, onReturn: () -> Unit, onDisconnect: () -> Unit, onCancel: () -> Unit,
 ) {
     val c = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
@@ -262,24 +261,27 @@ internal fun OrbitHome(
     )
     NightSky(morph, moving = !options && (reveal || linking))
     BoxWithConstraints(Modifier.fillMaxSize().systemBarsPadding()) {
-        val compact = maxHeight < 620.dp
-        val side = minOf(maxWidth * .81f, maxHeight * .42f, 328.dp).coerceAtLeast(184.dp)
-        val height = maxHeight
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).heightIn(min = height)
+        val bar = if (linking) 0.dp else TabHeight
+        val compact = maxHeight - bar < 620.dp
+        val side = minOf(maxWidth * .81f, maxHeight * (if (compact) .36f else .42f), 328.dp).coerceAtLeast(148.dp)
+        val height = maxHeight - bar
+        Column(Modifier.fillMaxSize().padding(bottom = bar).verticalScroll(rememberScrollState()).heightIn(min = height)
             .padding(horizontal = 20.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             if (linking) {
                 Spacer(Modifier.height(52.dp))
             } else {
                 Row(Modifier.fillMaxWidth().height(52.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.sky_name), Modifier.weight(1f), color = c.onSurface,
+                    Text(stringResource(R.string.connection_title), Modifier.weight(1f), color = c.onSurface,
                         style = type(22, 30, medium = true).copy(letterSpacing = .4.sp))
-                    SkyButton(R.drawable.ic_frame, stringResource(R.string.frame_title), onClick = a.onFrame)
-                    SkyButton(R.drawable.ic_settings, stringResource(R.string.cd_settings), onClick = a.onSettings)
                 }
             }
-            // Keep the optical centre fixed when the text and controls below change height.
-            Spacer(Modifier.height((height * .38f - side / 2 - 64.dp).coerceIn(4.dp, 160.dp)))
-            Lens(stage, morph, linking, finishing, launch, reveal, Modifier.size(side).graphicsLayer {
+            val gap = height * .38f - side / 2 - 64.dp
+            if (!linking) {
+                Spacer(Modifier.height((gap - 50.dp).coerceIn(0.dp, 105.dp)))
+                CameraModes(live, chooseMode)
+                Spacer(Modifier.height(if (compact) 6.dp else 14.dp))
+            } else Spacer(Modifier.height(gap.coerceIn(4.dp, 160.dp)))
+            Lens(stage, morph, linking, finishing, intro, reveal, Modifier.size(side).graphicsLayer {
                 translationY = -side.toPx() * .13f * morph
                 scaleX = 1f - .18f * morph
                 scaleY = scaleX
@@ -304,12 +306,18 @@ internal fun OrbitHome(
                         }
                     }
                 } else {
-                    val statusLine = ui.pairTag
+                    val sync = LocationSyncService.status
+                    val statusLine = if (sync == 0) ui.pairTag else stringResource(sync)
                     Row(
                         Modifier.padding(top = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(Modifier.size(5.dp).clip(CircleShape).background(if (ui.paired) Color(0xFF2E7CF6) else c.onSurface))
+                        Box(Modifier.size(5.dp).clip(CircleShape).background(when {
+                            sync == R.string.geo_sent -> Color(0xFF52A871)
+                            sync != 0 && sync != R.string.geo_wait_fix -> c.outline
+                            ui.paired -> Color(0xFF2E7CF6)
+                            else -> c.onSurface
+                        }))
                         Text(statusLine.ifBlank { ui.pairTag }, Modifier.padding(start = 6.dp), color = c.onSurface,
                             style = type(12, 18, medium = true), maxLines = 1)
                     }
@@ -337,8 +345,8 @@ internal fun OrbitHome(
                             }
                         }
                     }
-                    val label = when { connected -> R.string.sky_gallery; ui.useWifi -> R.string.connect; else -> R.string.connect_usb }
-                    val icon = when { connected -> R.drawable.sky_album; ui.useWifi -> R.drawable.sky_bt; else -> R.drawable.ic_usb }
+                    val label = when { live -> R.string.live_enter; connected -> R.string.sky_gallery; ui.useWifi -> R.string.connect; else -> R.string.connect_usb }
+                    val icon = when { live -> R.drawable.ic_play; connected -> R.drawable.sky_album; ui.useWifi -> R.drawable.sky_bt; else -> R.drawable.ic_usb }
                     FujiButton(stringResource(label), if (connected) onReturn else a.onConnect,
                         Modifier.fillMaxWidth(), ButtonKind.Filled, enabled = connected || ui.canConnect, height = 56.dp, icon = icon)
                     if (connected) Spacer(Modifier.height(12.dp)) else Spacer(Modifier.height(4.dp))
@@ -377,7 +385,7 @@ internal fun OrbitHome(
                 ConnectionOptions(ui, ssid, onSsid, pass, onPass, ConnectActions(
                     a.onWifi, a.onUsb, { options = false; a.onConnect() }, { options = false; a.onRepair() },
                     { options = false; a.onForget() }, a.onManualToggle, { options = false; a.onManualConnect() },
-                    a.onLog, a.onShareLog, onSettings = a.onSettings
+                    a.onLog, a.onShareLog
                 ), onClose = {
                     if (ui.manualOpen) a.onManualToggle()
                     hideSheet()
@@ -390,33 +398,33 @@ internal fun OrbitHome(
 /** Stage copy transition: old line slides out to the right, a sheen sweeps through the glyphs, new line settles from the left. */
 @Composable
 private fun StageText(text: String) {
-    var last by remember { mutableStateOf(text) }
-    var textWidth by remember { mutableIntStateOf(0) }
-    val shimmer = remember { Animatable(1f) }
-    LaunchedEffect(text) {
-        if (text != last) {
-            last = text
-            shimmer.snapTo(0f)
-            shimmer.animateTo(1f, tween(760, easing = LinearEasing))
-        }
-    }
+    val phase by rememberInfiniteTransition(label = "search").animateFloat(
+        0f, 1f, infiniteRepeatable(tween(1150, delayMillis = 520, easing = LinearEasing)), label = "highlight"
+    )
     AnimatedContent(
         targetState = text,
         modifier = Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 46.dp),
         transitionSpec = {
-            (slideInHorizontally(tween(430, easing = LinearOutSlowInEasing)) { -it / 3 } + fadeIn(tween(280, delayMillis = 120))) togetherWith
-                (slideOutHorizontally(tween(250, easing = FastOutLinearInEasing)) { it / 2 } + fadeOut(tween(170)))
+            (slideInHorizontally(tween(290, easing = OpticalEnter)) { -it / 7 } + fadeIn(tween(180, delayMillis = 100))) togetherWith
+                (slideOutHorizontally(tween(160, easing = OpticalExit)) { it / 7 } + fadeOut(tween(110)))
         },
         contentAlignment = Alignment.Center,
         label = "stageText",
     ) { value ->
+        val dark = isSystemInDarkTheme()
         val base = MaterialTheme.colorScheme.onSurface
+        var textWidth by remember(value) { mutableIntStateOf(0) }
         val w = textWidth.coerceAtLeast(1).toFloat()
-        val band = w * .26f
-        val cx = -band + (w + 2f * band) * shimmer.value
+        // A short bright leading edge and a longer trailing fade, then a pause.
+        val band = w * .58f
+        val start = (w + band) * phase - band
+        val resting = if (dark) base.copy(alpha = .46f) else Color.Black
+        val tail = if (dark) base.copy(alpha = .58f) else Color(0xFF353535)
+        val peak = if (dark) base else Color(0xFFAEAEAE)
         val sheen = Brush.horizontalGradient(
-            listOf(base, Color(0xFFFFFEFB), base),
-            startX = cx - band, endX = cx + band,
+            0f to resting, .36f to tail,
+            .65f to peak, .81f to peak, 1f to resting,
+            startX = start, endX = start + band,
         )
         Text(
             value, textAlign = TextAlign.Center,

@@ -27,11 +27,7 @@ import java.util.concurrent.TimeoutException
 object BleScanner {
     class Found(val device: BluetoothDevice, val advert: FujiBle.Advert)
 
-    private val FUJI_NAME = Regex(
-        "(?i)(fuji|x-?t\\d|x-?s\\d|x-?e\\d|x-?h\\d|x-?m\\d|x-?pro|x-?a\\d|x100|x-?half|xf\\d|gfx|x30)",
-    )
-
-    fun looksLikeFuji(name: String?) = name != null && FUJI_NAME.containsMatchIn(name)
+    fun looksLikeFuji(name: String?) = CameraNetwork.looksLikeFuji(name)
 
     private fun adapter(context: Context) = (context.getSystemService(BluetoothManager::class.java)?.adapter
         ?: throw IOException(context.getString(R.string.ex_no_bluetooth))).also {
@@ -55,8 +51,8 @@ object BleScanner {
         } catch (e: Exception) {
             emptyList()
         }
-        DebugLog.add("BLE collegati: " + connected.joinToString { "${it.name} ${it.address}" }.ifEmpty { "nessuno" })
-        DebugLog.add("BLE abbinati: " + bonded.joinToString { "${it.name} ${it.address} t${it.type}" }.ifEmpty { "nessuno" })
+        DebugLog.add("BLE 已连接：" + connected.joinToString { "${it.name} ${it.address}" }.ifEmpty { "无" })
+        DebugLog.add("BLE 已配对：" + bonded.joinToString { "${it.name} ${it.address} t${it.type}" }.ifEmpty { "无" })
         val connectedAddrs = connected.map { it.address }.toSet()
         return (connected + bonded)
             .distinctBy { it.address }
@@ -79,12 +75,26 @@ object BleScanner {
     }
 
     fun find(context: Context, timeoutMs: Long, accept: (FujiBle.Advert) -> Boolean): Found? {
-        val scanner = adapter(context).bluetoothLeScanner ?: throw IOException("Scansione Bluetooth non disponibile")
+        val adapter = adapter(context)
+        val scanner = adapter.bluetoothLeScanner ?: throw IOException("蓝牙扫描不可用")
         val filtered = FujiBle.SCAN_SERVICES.map { ScanFilter.Builder().setServiceUuid(ParcelUuid.fromString(it)).build() } +
             ScanFilter.Builder().setManufacturerData(FujiBle.MANUFACTURER_ID, ByteArray(0)).build()
         val first = minOf(timeoutMs, 10_000L)
-        return scanOnce(scanner, filtered, first, "con filtri", accept)
-            ?: if (timeoutMs > first) scanOnce(scanner, null, timeoutMs - first, "senza filtri", accept) else null
+        try {
+            scanOnce(scanner, filtered, first, "启用过滤", accept)?.let { return it }
+        } catch (e: IOException) {
+            if (timeoutMs <= first) throw e
+            DebugLog.add("过滤扫描失败，改为完整扫描：${e.message}")
+        }
+        if (timeoutMs <= first) return null
+        val extended = adapter.isLeExtendedAdvertisingSupported
+        return try {
+            scanOnce(scanner, null, timeoutMs - first, "未启用过滤", accept, extended)
+        } catch (e: IOException) {
+            if (!extended) throw e
+            DebugLog.add("扩展扫描不可用，改用传统广播：${e.message}")
+            scanOnce(scanner, null, timeoutMs - first, "未启用过滤", accept)
+        }
     }
 
     private fun scanOnce(
@@ -93,23 +103,26 @@ object BleScanner {
         timeoutMs: Long,
         label: String,
         accept: (FujiBle.Advert) -> Boolean,
+        extended: Boolean = false,
     ): Found? {
         val result = CompletableFuture<Found>()
         val seen = HashSet<String>()
+        val reports = java.util.concurrent.atomic.AtomicInteger()
 
         fun handle(r: ScanResult) {
+            reports.incrementAndGet()
             val rec = r.scanRecord ?: return
-            val name = r.device.name ?: rec.deviceName
+            val name = rec.deviceName ?: r.device.name
             val md = rec.getManufacturerSpecificData(FujiBle.MANUFACTURER_ID)
-            val uuids = rec.serviceUuids?.map { it.uuid.toString() } ?: emptyList()
+            val uuids = (rec.serviceUuids.orEmpty() + rec.serviceData?.keys.orEmpty()).distinct().map { it.uuid.toString() }
             val adv = FujiBle.Advert.parse(name, r.device.address, md, uuids)
             val interesting = adv != null || md != null || looksLikeFuji(name)
             if (interesting && seen.add(r.device.address)) {
                 DebugLog.add(
-                    "BLE visto $name ${r.device.address} rssi=${r.rssi} fuji=${DebugLog.hex(md)} servizi=" +
+                    "BLE 发现 $name ${r.device.address} rssi=${r.rssi} fuji=${DebugLog.hex(md)} 服务=" +
                         uuids.joinToString(",") { DebugLog.short(it) } +
-                        (if (adv == null) " -> ignorato" else " -> ${if (adv.red) "RED" else "legacy"}" +
-                            (if (adv.pairingMode) " in abbinamento" else "")),
+                        (if (adv == null) " -> 忽略" else " -> ${if (adv.red) "RED" else "legacy"}" +
+                            (if (adv.pairingMode) " 正在配对" else "")),
                 )
             }
             if (adv != null && accept(adv)) result.complete(Found(r.device, adv))
@@ -121,19 +134,20 @@ object BleScanner {
             override fun onBatchScanResults(results: MutableList<ScanResult>) = results.forEach { handle(it) }
 
             override fun onScanFailed(errorCode: Int) {
-                result.completeExceptionally(IOException("Scansione Bluetooth fallita (codice $errorCode)"))
+                result.completeExceptionally(IOException("蓝牙扫描失败（代码 $errorCode）"))
             }
         }
-        val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
-        DebugLog.add("BLE ricerca $label (${timeoutMs / 1000} s)")
+        val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+            .setLegacy(!extended).build()
+        DebugLog.add("BLE 扫描 $label（${timeoutMs / 1000} 秒）")
         scanner.startScan(filters, settings, cb)
         try {
             return result.get(timeoutMs, TimeUnit.MILLISECONDS)
         } catch (e: TimeoutException) {
-            DebugLog.add("BLE ricerca $label finita: ${seen.size} dispositivi Fuji visti, nessuno adatto")
+            DebugLog.add("BLE 扫描 $label 结束：扩展广播=$extended，收到 $reports 条广播，富士候选 ${seen.size} 台，无匹配项")
             return null
         } catch (e: ExecutionException) {
-            throw (e.cause as? IOException) ?: IOException(e.cause?.message ?: "Scansione Bluetooth fallita")
+            throw (e.cause as? IOException) ?: IOException(e.cause?.message ?: "蓝牙扫描失败")
         } finally {
             try {
                 scanner.stopScan(cb)

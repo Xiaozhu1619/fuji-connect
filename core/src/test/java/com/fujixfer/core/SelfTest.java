@@ -43,6 +43,7 @@ public final class SelfTest {
         fastListing();
         listingWithoutSlowMode();
         pipelinedListing();
+        singleCardGallery();
         queueDroppingCamera();
         cacheCheckAvoidsRaf();
         shortPartialReplies();
@@ -60,6 +61,8 @@ public final class SelfTest {
         bleRedPairing();
         bleWifiLaunch();
         bleXAppPreLaunchSequence();
+        bleLocation();
+        wifiLiveView();
         bleAdoptXAppPairing();
         immichSync();
         if (failures > 0) {
@@ -194,6 +197,12 @@ public final class SelfTest {
             }
             ObjectInfo otherFolder = new ObjectInfo(two.handle, two.storageId, two.format, two.size, two.filename,
                     two.captureDate, two.width, two.height, two.parentHandle + 1, 2);
+            ObjectInfo restored = ObjectInfo.fromAlbumLine(otherFolder.toAlbumLine());
+            check("offline map preserves USB folder and slot", restored != null && restored.usbSlot == 2
+                    && restored.parentHandle == otherFolder.parentHandle && restored.downloadKey().equals(otherFolder.downloadKey()));
+            check("offline map rejects incomplete rows", ObjectInfo.fromAlbumLine(otherFolder.toLine()) == null);
+            check("offline map rejects bad slot", ObjectInfo.fromAlbumLine(two.toLine() + "\t1\tbad") == null);
+            check("offline map preserves Wi-Fi listing", ObjectInfo.fromAlbumLine(two.toAlbumLine()).toLine().equals(two.toLine()));
             check("wrong parent prevents deletion", eng.deletePhoto(otherFolder, () -> false) == DeleteResult.STALE);
             photo.protectedPhoto = true;
             check("protection flag prevents write", eng.deletePhoto(two, () -> false) == DeleteResult.PROTECTED);
@@ -794,7 +803,7 @@ public final class SelfTest {
         FakeBleCamera broken = new FakeBleCamera(false);
         broken.transient133Writes = 3;
         String m = message(() -> FujiBle.pair(broken, adv, "Pixel 8", QUIET));
-        check("persistent 133 names the step (" + m + ")", m != null && m.contains("chiave di abbinamento") && m.contains("133"));
+        check("persistent 133 names the step (" + m + ")", m != null && m.contains("配对密钥") && m.contains("133"));
         check("other manufacturer data types ignored like XApp",
                 FujiBle.Advert.parse("1234X", "a", new byte[]{1, 2, 3, 4, 5}, Arrays.asList(FujiBle.SVC_FILE_TRANSFER)) == null);
     }
@@ -805,6 +814,9 @@ public final class SelfTest {
         FujiBle.Advert adv = FujiBle.Advert.parse("X-T5", "C0:00:00:00:00:05", md,
                 Arrays.asList(FujiBle.SVC_CAMERA_INFORMATION_RED));
         check("advert recognised as RED pairing", adv != null && adv.red && adv.pairingMode && "ABC12".equals(adv.shortSerial));
+        FujiBle.Advert serviceOnly = FujiBle.Advert.parse("", "A", null, Arrays.asList(FujiBle.SVC_CAMERA_INFORMATION_RED));
+        check("RED pairing service without manufacturer field", serviceOnly != null && serviceOnly.red && serviceOnly.pairingMode);
+        check("camera name alone is not pairing evidence", FujiBle.Advert.parse("GFX100RF", "A", null, Arrays.asList()) == null);
         FakeBleCamera cam = new FakeBleCamera(true);
         cam.zeroReadsBeforeConfirm = 2; // user still has to press OK on the camera
         FujiBle.Pairing p = FujiBle.pair(cam, adv, "Pixel 8", QUIET);
@@ -843,6 +855,77 @@ public final class SelfTest {
         never.bonded = true;
         never.zeroReadsBeforeConfirm = 1000;
         check("no confirmation within 40 tries -> clear error", throwsIo(() -> FujiBle.pair(never, adv, "x", QUIET)));
+    }
+
+    static void wifiLiveView() throws Exception {
+        try (FakeFujiCamera cam = new FakeFujiCamera()) {
+            byte[] jpeg = exifJpeg(false, false);
+            cam.objects.add(new FakeFujiCamera.Obj("LIVE.JPG", 0x3801, jpeg, jpeg.length));
+            cam.livePacket = new byte[jpeg.length + 24];
+            Ptp.putU32(cam.livePacket, 0, cam.livePacket.length);
+            System.arraycopy(jpeg, 0, cam.livePacket, 24, jpeg.length);
+            int[] ports = cam.openSidePorts();
+            FujiWifi.Options options = new FujiWifi.Options();
+            options.eventPort = ports[0];
+            options.liveViewPort = ports[1];
+            options.accessWaitMs = 1200;
+            cam.retainedSession = true;
+            cam.busyLiveVersion = true;
+            TransferEngine engine = engine(cam, options, new Notes());
+            try {
+                engine.listObjects(null);
+                check("retained session with empty events reset once", !cam.retainedSession
+                        && cam.log.stream().filter(line -> line.startsWith("1002 tid=")).count() == 2);
+                for (int pass = 0; pass < 2; pass++) {
+                    FujiLiveView live = engine.session().fujiWifi().liveView();
+                    List<byte[]> received = new java.util.ArrayList<>();
+                    live.run(bytes -> { received.add(bytes); live.stop(); });
+                    check("prefixed JPEG received on live socket", received.size() == 1 && Arrays.equals(jpeg, received.get(0)));
+                    check("client mode 22 returns to gallery 20", cam.log.contains("1016 DF01=22")
+                            && "1016 DF01=20".equals(lastSet(cam, "DF01")));
+                    check("DF28 renegotiated after switching to gallery", !cam.busyLiveVersion
+                            && cam.log.lastIndexOf("1016 DF28=3") > cam.log.lastIndexOf("1016 DF01=20"));
+                    check("gallery still readable after live view", engine.listObjects(null).size() == 1);
+                }
+                check("two live captures on the same connection", cam.openCaptures.get() == 2);
+                cam.livePacket = new byte[]{3, 0, 0, 0};
+                boolean rejected = false;
+                try { engine.session().fujiWifi().liveView().run(bytes -> {}); }
+                catch (java.io.IOException expected) { rejected = true; }
+                check("corrupt live stream returns to gallery", rejected && "1016 DF01=20".equals(lastSet(cam, "DF01"))
+                        && engine.listObjects(null).size() == 1);
+            } finally { engine.close(); }
+        }
+    }
+
+    static void bleLocation() throws Exception {
+        FakeBleCamera cam = new FakeBleCamera(true);
+        cam.addXAppExtras();
+        check("missing location characteristic detected", !FujiLocation.supported(cam));
+        cam.chars.add(FujiLocation.SERVICE + "|" + FujiLocation.LOCATION_AND_SPEED);
+        cam.values.put(FujiBle.CH_LOCATION_SYNC_SETTING, new byte[]{0, 0});
+        check("respect camera location switch", !FujiLocation.enabled(cam));
+        cam.values.put(FujiBle.CH_LOCATION_SYNC_SETTING, new byte[]{1, 0});
+        check("location characteristic available", FujiLocation.supported(cam) && FujiLocation.enabled(cam));
+        cam.bonded = true;
+        FujiBle.Pairing pairing = new FujiBle.Pairing(true, "00:00:00:00:00:01", "X-T5", "", null,
+                cam.cameraNumber | FujiBle.XAPP_IDENTIFIER);
+        FujiBle.reconnect(cam, pairing, "Phone", QUIET);
+        check("paired BLE handshake does not start an access point", cam.launchRequests == 0 && cam.launchOps.isEmpty());
+        cam.writes.clear();
+        check("reject stale, inaccurate, invalid and empty fixes",
+                !FujiLocation.usable(12, 23, 5, 61000) && !FujiLocation.usable(12, 23, 110, 1000)
+                && !FujiLocation.usable(Double.NaN, 23, 5, 200) && !FujiLocation.usable(0, 0, 5, 1000)
+                && FujiLocation.usable(-31, 151, 5, 2000));
+        FujiLocation.send(cam, -31.2345678, 151.2, -11, 2.5f, java.time.Instant.parse("2026-12-31T23:04:05Z").toEpochMilli());
+        FakeBleCamera.Write w = cam.writes.get(0);
+        check("location only, no Wi-Fi request", cam.launchRequests == 0 && cam.writes.size() == 1
+                && w.ch.equals(FujiLocation.LOCATION_AND_SPEED) && w.svc.equals(FujiLocation.SERVICE));
+        check("23 byte GPS report, signed little-endian coordinates, metres and centimetres per second",
+                w.value.length == 23 && (int) Ptp.u32(w.value, 0) == -312345678 && Ptp.u32(w.value, 4) == 1512000000
+                && (int) Ptp.u32(w.value, 8) == -11 && Ptp.u32(w.value, 12) == 250);
+        check("UTC fix time", Ptp.u16(w.value, 16) == 2026 && w.value[18] == 12 && w.value[19] == 31
+                && w.value[20] == 23 && w.value[21] == 4 && w.value[22] == 5);
     }
 
     static void bleXAppPreLaunchSequence() throws Exception {
@@ -889,6 +972,18 @@ public final class SelfTest {
         check("launch request 03 00", Arrays.equals(cam.writesTo(FujiBle.CH_FUNCTION_LAUNCH_REQUEST).get(0).value, new byte[]{3, 0}));
         check("SSID, passphrase and BSSID read", "FUJIFILM-X-T5-ABCD".equals(c.ssid) && "secret123".equals(c.passphrase)
                 && "AA:BB:CC:DD:EE:FF".equals(c.bssid));
+        FakeBleCamera unreadable = new FakeBleCamera(true) {
+            @Override public byte[] read(String svc, String ch) throws java.io.IOException {
+                if (FujiBle.CH_PASSPHRASE.equals(ch)) throw new GattLink.GattException("read", 133);
+                return super.read(svc, ch);
+            }
+        };
+        try {
+            FujiBle.launchWifi(unreadable, true, 5000, QUIET);
+            throw new AssertionError("password read failure treated as open");
+        } catch (java.io.IOException expected) {
+            check("failed password read never downgrades to open Wi-Fi", expected.getMessage().contains("GATT 133"));
+        }
         FakeBleCamera busy = new FakeBleCamera(true);
         busy.busyAnswers = 2;
         FujiBle.launchWifi(busy, true, 5000, QUIET);
@@ -944,7 +1039,7 @@ public final class SelfTest {
         long t0 = System.currentTimeMillis();
         String m = message(() -> FujiBle.adopt(stranger, "a", "X-T5", "x", QUIET));
         check("RED not paired with this phone -> quick clear message (" + m + ")",
-                m != null && m.contains("Abbina nuova camera") && stranger.sleptMs <= 6000);
+                m != null && m.contains("配对新相机") && stranger.sleptMs <= 6000);
         FakeBleCamera old = new FakeBleCamera(false);
         FujiBle.Pairing lp = FujiBle.adopt(old, "AA:00:00:00:00:01", "1234X-T4", "Pixel 8", QUIET);
         check("legacy: adopted without key, nothing written", !lp.red && lp.pairingKey == null && old.writes.isEmpty());
@@ -1160,6 +1255,50 @@ public final class SelfTest {
         }
     }
 
+    static void singleCardGallery() throws Exception {
+        AtomicInteger opens = new AtomicInteger();
+        TransferEngine cancelled = new TransferEngine(() -> {
+            opens.incrementAndGet();
+            throw new TransferEngine.CancelledException();
+        }, engineOptions());
+        try {
+            cancelled.listObjects(null);
+            throw new AssertionError("cancelled join returned a gallery");
+        } catch (TransferEngine.CancelledException expected) {
+            check("cancelled network request never reopens the picker", opens.get() == 1);
+        } finally {
+            cancelled.close();
+        }
+        try (FakeFujiCamera cam = new FakeFujiCamera()) {
+            cam.singleCardIds = new long[]{442, 441, 380, 377, 376, 1};
+            for (long id : cam.singleCardIds)
+                cam.objects.add(new FakeFujiCamera.Obj(id + ".JPG", 0x3801, new byte[50], 50));
+            cam.busyHandle = 379;
+            cam.busyReplies = 10;
+            TransferEngine eng = engine(cam);
+            List<ObjectInfo> list = eng.listObjects(null);
+            check("X-S20 single card follows D621, including high IDs and gaps",
+                    list.size() == 6 && cam.objectInfoHandles.equals(Arrays.asList(442L, 441L, 380L, 377L, 376L, 1L)));
+            cam.objectInfoHandles.clear();
+            list = eng.listObjects(null, list, null);
+            check("sparse single-card cache validated without full rescan",
+                    list.size() == 6 && cam.objectInfoHandles.size() == 2);
+            cam.busyHandle = 380;
+            cam.busyReplies = 2;
+            list = eng.listObjects(null);
+            check("single-card busy batch falls back to sequential reads",
+                    eng.listingRefusedQueue() && list.size() == 6 && cam.busyReplies == 0);
+            cam.busyReplies = 10;
+            list = eng.listObjects(null);
+            check("single-card persistent busy skips only that object",
+                    list.size() == 5 && list.stream().noneMatch(i -> i.handle == 380)
+                    && cam.busyReplies == 7 && cam.connections.get() == 1);
+            cam.busyReplies = 0;
+            check("next listing recovers skipped object", eng.listObjects(null, list, null).size() == 6);
+            eng.close();
+        }
+    }
+
     static void pipelinedListing() throws Exception {
         System.out.println("== listing in blocks of 4 GetObjectInfo in flight; a camera that cannot cope gets one at a time");
         try (FakeFujiCamera cam = new FakeFujiCamera()) {
@@ -1289,7 +1428,9 @@ public final class SelfTest {
         Exif.Info s = Exif.parse(exifJpeg(true, true));
         check("southern latitude negative, monochrome wins over film mode", s.lat < 0 && "Acros +R".equals(s.film));
         check("garbage gives an empty result", !Exif.parse(new byte[]{1, 2, 3}).hasPosition());
-        check("truncated EXIF does not throw", Exif.parse(java.util.Arrays.copyOf(exifJpeg(false, false), 120)) != null);
+        check("truncated GPS must not become a negative cache entry",
+                !Exif.parse(java.util.Arrays.copyOf(exifJpeg(false, false), 120)).directoryComplete);
+        check("completed directory with no GPS can be cached", Exif.parse(orientedJpeg(1, true)).directoryComplete);
         try (FakeFujiCamera cam = new FakeFujiCamera()) {
             byte[] jpg = exifJpeg(false, false);
             byte[] rafData = raf(exifJpeg(true, false));
@@ -1302,7 +1443,32 @@ public final class SelfTest {
             Exif.Info b = got.get(list.get(0).filename.endsWith("JPG") ? 1 : 0);
             check("JPEG read from the camera", a != null && a.hasPosition() && a.lat > 0);
             check("RAF read at its embedded JPEG", b != null && b.hasPosition() && b.lat < 0);
+            List<Exif.Info> scan = eng.readPhotoMetadata(list, () -> true);
+            check("metadata yields at a file boundary", scan.size() == 1 && scan.get(0).directoryComplete);
+            scan.addAll(eng.readPhotoMetadata(list.subList(scan.size(), list.size()), () -> false));
+            check("metadata resumes with the remaining object", scan.size() == got.size()
+                    && scan.get(0).lat == got.get(0).lat && scan.get(1).lat == got.get(1).lat);
             check("original-file mode used for the reads", cam.downloadsNotOriginal.get() == 0);
+            eng.close();
+        }
+        try (FakeFujiCamera cam = new FakeFujiCamera()) {
+            byte[] jpg = exifJpeg(false, false);
+            // Insert a 20 KiB APP2 before APP1 so the first 16 KiB cannot tell us whether GPS exists.
+            int pad = 20 * 1024;
+            byte[] late = new byte[pad + jpg.length];
+            late[0] = jpg[0]; late[1] = jpg[1]; late[2] = (byte) 0xff; late[3] = (byte) 0xe2;
+            late[4] = (byte) ((pad - 2) >> 8); late[5] = (byte) (pad - 2);
+            System.arraycopy(jpg, 2, late, 2 + pad, jpg.length - 2);
+            byte[] largeRaf = raf(java.util.Arrays.copyOf(jpg, 100 * 1024));
+            cam.objects.add(new FakeFujiCamera.Obj("LATE.JPG", 0x3801, late, late.length));
+            cam.objects.add(new FakeFujiCamera.Obj("EARLY.RAF", 0xB103, largeRaf, largeRaf.length));
+            TransferEngine eng = engine(cam);
+            List<ObjectInfo> files = eng.listObjects(null);
+            int before = cam.stdPartialCalls.get();
+            List<Exif.Info> result = eng.readPhotoMetadata(files, () -> false);
+            check("GPS beyond 16 KiB and GPS in a large embedded JPEG are both recovered",
+                    result.size() == 2 && result.stream().allMatch(v -> v != null && v.hasPosition()));
+            check("only the late EXIF requires a second partial read", cam.stdPartialCalls.get() - before == 3);
             eng.close();
         }
         Exif.Info o = Exif.parse(orientedJpeg(6, true));
@@ -1488,7 +1654,7 @@ public final class SelfTest {
         synchronized (wire) {
             for (String l : wire) {
                 if (l.startsWith("1016 D22E=1 ") && l.contains("-> OK")) modes = true;
-                if (l.startsWith("101B ") && l.matches(".* in \\d+ ms, \\d+ B, dati dopo \\d+ ms")) timed = true;
+                if (l.startsWith("101B ") && l.matches(".* 耗时 \\d+ ms, \\d+ B，首包等待 \\d+ ms")) timed = true;
             }
         }
         check("wire trace: property values sent (" + wire.size() + " lines)", modes);

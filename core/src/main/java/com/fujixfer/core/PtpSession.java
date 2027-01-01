@@ -37,7 +37,7 @@ public final class PtpSession implements Closeable {
     public String usbModel() { return usbModel; }
     public int usbCards() { return usbCards; }
     void traceUsbFolder(ObjectInfo o) {
-        if (usbTrace != null) usbTrace.accept("folder handle=" + o.handle + " parent=" + o.parentHandle + " name=" + o.filename);
+        if (usbTrace != null) usbTrace.accept("folder handle=" + o.handle + " 父句柄=" + o.parentHandle + " 名称=" + o.filename);
     }
     void usbCards(int count) { usbCards = count; }
     private boolean open;
@@ -104,11 +104,11 @@ public final class PtpSession implements Closeable {
             Response r = transactOnce(opcode, params, dataOut, counted);
             long bytes = sink == null ? r.data.length : count[0];
             long first = lastFirstDataNanos;
-            w.accept(what + " -> " + Ptp.rcName(r.code) + " in " + ms(t0) + " ms" + (bytes > 0 ? ", " + bytes + " B" : "")
-                    + (bytes > 0 && first >= 0 ? ", dati dopo " + first / 1_000_000 + " ms" : ""));
+            w.accept(what + " -> " + Ptp.rcName(r.code) + " 耗时 " + ms(t0) + " ms" + (bytes > 0 ? ", " + bytes + " B" : "")
+                    + (bytes > 0 && first >= 0 ? "，首包等待 " + first / 1_000_000 + " ms" : ""));
             return r;
         } catch (IOException | RuntimeException e) {
-            w.accept(what + " -> ERRORE dopo " + ms(t0) + " ms" + (count[0] > 0 ? " (" + count[0] + " B ricevuti)" : "")
+            w.accept(what + " -> 失败，耗时 " + ms(t0) + " ms" + (count[0] > 0 ? " (" + count[0] + " 字节已接收)" : "")
                     + ": " + e.getClass().getSimpleName() + ": " + e.getMessage());
             throw e;
         }
@@ -216,13 +216,13 @@ public final class PtpSession implements Closeable {
         java.util.function.Consumer<String> w = wire;
         if (w == null) return pipelinedOnce(opcode, paramsList);
         long t0 = System.nanoTime();
-        String what = String.format("%04X", opcode) + " ×" + paramsList.size() + " in coda";
+        String what = String.format("%04X", opcode) + " ×" + paramsList.size() + " 排队中";
         try {
             List<Response> r = pipelinedOnce(opcode, paramsList);
-            w.accept(what + " -> ok in " + ms(t0) + " ms");
+            w.accept(what + " → 成功，耗时 " + ms(t0) + " ms");
             return r;
         } catch (IOException | RuntimeException e) {
-            w.accept(what + " -> " + e.getClass().getSimpleName() + " dopo " + ms(t0) + " ms: " + e.getMessage());
+            w.accept(what + " -> " + e.getClass().getSimpleName() + " 耗时 " + ms(t0) + " ms: " + e.getMessage());
             throw e;
         }
     }
@@ -344,17 +344,23 @@ public final class PtpSession implements Closeable {
      * Fuji Wi-Fi skips GetDeviceInfo: neither XApp nor fudge sends it there before the camera is set up.
      */
     public void openSession(boolean readDeviceInfo) throws IOException {
-        Response r = transact(Ptp.OC_OPEN_SESSION, new long[]{1}, null);
-        if (r.code != Ptp.RC_OK && r.code != Ptp.RC_SESSION_ALREADY_OPEN) {
-            throw new PtpResponseException(Ptp.OC_OPEN_SESSION, r.code);
-        }
-        open = true;
+        beginSession();
         if (!readDeviceInfo) return;
         try {
             loadDeviceInfo();
         } catch (PtpResponseException e) {
             supportedOps = null; // keep going: capabilities are only an optimisation
         }
+    }
+
+    /** True if the camera retained a session across TCP connections. */
+    boolean beginSession() throws IOException {
+        Response r = transact(Ptp.OC_OPEN_SESSION, new long[]{1}, null);
+        if (r.code != Ptp.RC_OK && r.code != Ptp.RC_SESSION_ALREADY_OPEN) {
+            throw new PtpResponseException(Ptp.OC_OPEN_SESSION, r.code);
+        }
+        open = true;
+        return r.code == Ptp.RC_SESSION_ALREADY_OPEN;
     }
 
     /** Transaction id the next command will carry (TerminateOpenCapture needs the one of InitiateOpenCapture). */
@@ -511,7 +517,7 @@ public final class PtpSession implements Closeable {
                 return parseObjectInfo(handle, ok(Ptp.OC_GET_OBJECT_INFO, new long[]{raw}, null).data);
             } catch (PtpResponseException e) {
                 if (e.getResponseCode() != Ptp.RC_DEVICE_BUSY || attempt >= 2
-                        || fujiWifi == null || fujiWifi.cardCount() != 2) throw e;
+                        || fujiWifi == null) throw e;
                 try {
                     Thread.sleep(250L << attempt);
                 } catch (InterruptedException interrupted) {

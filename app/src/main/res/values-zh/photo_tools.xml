@@ -70,7 +70,12 @@
     <string name="catalog_title">云端主题</string>
     <string name="catalog_loading">正在读取 GitHub 主题目录…</string>
     <string name="catalog_online">来自 GitHub · 下载后可离线使用</string>
-    <string name="catalog_fallback">暂时无法读取 GitHub，当前显示内置示例。</string>
+    <string name="tab_camera">连接</string>
+    <string name="tab_map">足迹</string>
+    <string name="tab_frame">边框</string>
+    <string name="tab_settings">设置</string>
+    <string name="catalog_help">请检查网络连接后刷新。已下载的主题仍可在主题管理中使用。</string>
+    <string name="catalog_fallback">无法连接至 GitHub</string>
     <string name="catalog_add">下载</string>
     <string name="catalog_added">已添加</string>
     <string name="catalog_update">更新</string>

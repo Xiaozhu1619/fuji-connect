@@ -20,7 +20,7 @@ object Orient {
 
     /** Orientation of {@code i} (EXIF 1..8), 0 when not known yet. */
     fun known(i: ObjectInfo): Int {
-        val o = TransferState.meta[MetaStore.key(i.filename, i.captureDate)]?.orient ?: 0
+        val o = TransferState.meta[MetaStore.key(i)]?.orient ?: 0
         return if (o > 0) o else learnt[Thumbs.key(i)] ?: 0
     }
 

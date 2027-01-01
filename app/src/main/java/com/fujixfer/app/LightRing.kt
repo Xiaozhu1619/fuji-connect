@@ -66,13 +66,14 @@ internal fun DrawScope.drawOpticalRing(
 internal fun LightRing(
     modifier: Modifier, fraction: Float? = null,
     light: Boolean = !androidx.compose.foundation.isSystemInDarkTheme(),
+    tint: Color? = null,
 ) {
     val value = fraction?.coerceIn(0f, 1f)
     val filled = animateFloatAsState(value ?: 0f, tween(190), label = "ring")
     val rotation = if (value == null) rememberInfiniteTransition(label = "spin").animateFloat(
         0f, 360f, infiniteRepeatable(tween(1000, easing = LinearEasing)), label = "phase"
     ) else null
-    val ink = if (light) opticalInk else darkInk
+    val ink = tint ?: if (light) opticalInk else darkInk
     Canvas(modifier.semantics {
         progressBarRangeInfo = if (value == null) ProgressBarRangeInfo.Indeterminate else ProgressBarRangeInfo(value, 0f..1f)
     }) {

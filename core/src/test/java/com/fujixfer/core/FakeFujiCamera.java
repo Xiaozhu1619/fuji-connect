@@ -53,6 +53,7 @@ final class FakeFujiCamera implements Closeable {
 
     final List<Obj> objects = new ArrayList<>();
     final List<Obj> secondCard = new ArrayList<>();
+    long[] singleCardIds;
     long busyHandle = -1;
     long deniedHandle = -1;
     int busyReplies;
@@ -110,6 +111,8 @@ final class FakeFujiCamera implements Closeable {
     volatile long remoteVersion = 0x2000BL;
     /** Number of event polls per connection that still report CameraState 0 (waiting for access). */
     volatile int accessPolls = 0;
+    volatile boolean retainedSession;
+    volatile boolean busyLiveVersion;
     volatile int cameraStateAfterAccess = 6;
     /** Hold the ClientState reply this long (the camera may show a dialog first). */
     volatile long clientStateDelayMs = 0;
@@ -129,6 +132,7 @@ final class FakeFujiCamera implements Closeable {
     final List<String> log = java.util.Collections.synchronizedList(new ArrayList<>());
     private ServerSocket eventServer;
     private ServerSocket liveServer;
+    volatile byte[] livePacket;
 
     private final ServerSocket server;
     private volatile boolean closed;
@@ -175,6 +179,7 @@ final class FakeFujiCamera implements Closeable {
     }
 
     private long handleOf(int objectIndex, int connIdx) {
+        if (singleCardIds != null) return singleCardIds[objectIndex];
         if (!secondCard.isEmpty()) return (activeCard == 1 ? 5064L : 214L) + objectIndex * 3L;
         if (!plainPtp) { // Wi-Fi: 1..n; "shuffle" rotates the numbering like a new shot shifting older ones
             int n = activeObjects().size();
@@ -185,7 +190,7 @@ final class FakeFujiCamera implements Closeable {
     }
 
     private int indexOf(long handle, int connIdx) {
-        if (!secondCard.isEmpty()) {
+        if (singleCardIds != null || !secondCard.isEmpty()) {
             for (int i = 0; i < activeObjects().size(); i++) if (handleOf(i, connIdx) == handle) return i;
             return -1;
         }
@@ -210,6 +215,11 @@ final class FakeFujiCamera implements Closeable {
                         Socket c = ss.accept();
                         sidePortConnections.incrementAndGet();
                         c.setSoTimeout(0);
+                        if (ss == liveServer && livePacket != null) {
+                            c.getOutputStream().write(livePacket);
+                            c.getOutputStream().flush();
+                            c.close();
+                        }
                     }
                 } catch (IOException ignored) {
                 }
@@ -278,6 +288,7 @@ final class FakeFujiCamera implements Closeable {
             // ---- PTP loop
             int clientState = 0;
             int polls = 0;
+            boolean awaitingGalleryVersion = false;
             int compressSmall = 0;
             int correctSize = 0;
             long lastInfoHandle = -1;
@@ -328,6 +339,11 @@ final class FakeFujiCamera implements Closeable {
                         log.add(String.format("1015 %04X", code));
                         byte[] v;
                         if (code == FujiWifi.DPC_EVENTS) {
+                            if (retainedSession) {
+                                sendData(out, tid, op, new byte[2]);
+                                respond(out, tid, Ptp.RC_OK);
+                                continue;
+                            }
                             polls++;
                             int st = polls <= accessPolls ? 0 : cameraStateAfterAccess;
                             v = new byte[2 + 6 * 2];
@@ -337,7 +353,7 @@ final class FakeFujiCamera implements Closeable {
                             Ptp.putU16(v, 8, FujiWifi.DPC_OBJECT_COUNT);
                             Ptp.putU32(v, 10, activeObjects().size());
                         } else {
-                            if (code == FujiWifi.DPC_IMPORT_OBJECT_HANDLES && !secondCard.isEmpty()) {
+                            if (code == FujiWifi.DPC_IMPORT_OBJECT_HANDLES && (singleCardIds != null || !secondCard.isEmpty())) {
                                 long[] ids = new long[activeObjects().size()];
                                 for (int i = 0; i < ids.length; i++) ids[i] = handleOf(i, connIdx);
                                 sendData(out, tid, op, u32Array(ids));
@@ -381,7 +397,15 @@ final class FakeFujiCamera implements Closeable {
                         log.add(String.format("1016 %04X=%d", code, val));
                         if (code == FujiWifi.DPC_CLIENT_STATE) {
                             if (clientStateDelayMs > 0) Thread.sleep(clientStateDelayMs);
+                            awaitingGalleryVersion = clientState == 22 && val == 20;
                             clientState = (int) val;
+                        } else if (code == FujiWifi.DPC_PHOTO_VIEW_EX_VERSION && awaitingGalleryVersion) {
+                            if (busyLiveVersion) {
+                                busyLiveVersion = false;
+                                respond(out, tid, Ptp.RC_DEVICE_BUSY);
+                                continue;
+                            }
+                            awaitingGalleryVersion = false;
                         } else if (code == FujiWifi.DPC_COMPRESS_SMALL) {
                             compressSmall = (int) val;
                         } else if (code == FujiWifi.DPC_CORRECT_FILE_SIZE) {
@@ -461,15 +485,20 @@ final class FakeFujiCamera implements Closeable {
                         break;
                     }
                     case Ptp.OC_FUJI_GET_IMPORT_FOLDERS:
+                        if (awaitingGalleryVersion) {
+                            respond(out, tid, Ptp.RC_DEVICE_BUSY);
+                            break;
+                        }
                         sendData(out, tid, op, new byte[0]);
                         respond(out, tid, Ptp.RC_OK);
                         break;
                     case Ptp.OC_OPEN_SESSION:
                         log.add("1002 tid=" + tid);
                         if (firstOpenSessionTid < 0) firstOpenSessionTid = tid;
-                        respond(out, tid, Ptp.RC_OK);
+                        respond(out, tid, retainedSession ? Ptp.RC_SESSION_ALREADY_OPEN : Ptp.RC_OK);
                         break;
                     case Ptp.OC_CLOSE_SESSION:
+                        retainedSession = false;
                         respond(out, tid, Ptp.RC_OK);
                         break;
                     case Ptp.OC_GET_DEVICE_INFO:

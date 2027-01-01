@@ -253,7 +253,7 @@ fun ViewerScreen(s: ViewerState, a: ViewerActions) {
         sheetJob?.cancel()
         val from = reveal
         val target = if (open) sheetMax() else 0f
-        DebugLog.detail("visore: dettagli " + if (open) "aperti" else "chiusi")
+        DebugLog.detail("查看器：详情" + if (open) "展开" else "收起")
         sheetJob = scope.launch {
             animate(from, target, animationSpec = tween(260, easing = Easing { 1f - (1f - it).pow(3.2f) })) { v, _ -> reveal = v }
         }
@@ -301,12 +301,12 @@ fun ViewerScreen(s: ViewerState, a: ViewerActions) {
                     o = a.originFor(sNow.index)
                 }
                 closeOrigin = o
-                DebugLog.detail("visore: chiusura, cella " + (if (o == null) "non disegnata" else "trovata"))
+                DebugLog.detail("查看器：关闭，缩略图" + (if (o == null) "未绘制" else "已找到"))
                 t.animateTo(0f, tween(260, easing = FastOutSlowInEasing))
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                DebugLog.add("visore: chiusura animata fallita: $e")
+                DebugLog.add("查看器：关闭动画失败：$e")
             }
             // whatever happened, the viewer goes away
             a.onDismiss()
@@ -360,7 +360,7 @@ fun ViewerScreen(s: ViewerState, a: ViewerActions) {
     // the grid cell stays empty while the picture flies out of it or into it
     // (only once there is a picture to draw over it: an empty viewer would leave a hole)
     val coverNow = if (animating && placed && s.cur != null) s.items.getOrNull(s.index)?.handle ?: -1L else -1L
-    LaunchedEffect(s.cur) { DebugLog.detail("visore: foto ${s.cur?.width}x${s.cur?.height} a t=${(t.value * 100).roundToInt()}%") }
+    LaunchedEffect(s.cur) { DebugLog.detail("查看器：照片 ${s.cur?.width}×${s.cur?.height}，进度 ${(t.value * 100).roundToInt()}%") }
     LaunchedEffect(coverNow) { coverHandle = coverNow }
     DisposableEffect(Unit) { onDispose { coverHandle = -1L } }
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = bgAlpha.coerceIn(0f, 1f)))) {
@@ -425,7 +425,7 @@ fun ViewerScreen(s: ViewerState, a: ViewerActions) {
                                 dy < 0 || sheetOut -> 4
                                 else -> 3
                             }
-                            DebugLog.detail("visore: gesto ${when (mode) { 1 -> "sposta la foto"; 2 -> "scorre le pagine"; 3 -> "chiude (giù)"; else -> "dettagli (su)" }} " +
+                            DebugLog.detail("查看器：手势 ${when (mode) { 1 -> "移动照片"; 2 -> "翻页"; 3 -> "下滑关闭"; else -> "上滑查看详情" }} " +
                                 "dx=${dx.roundToInt()} dy=${dy.roundToInt()}")
                         }
                         val delta = ch.positionChange()
@@ -471,8 +471,8 @@ fun ViewerScreen(s: ViewerState, a: ViewerActions) {
                                     val far = abs(offsetY) > boxH / 8f
                                     // a fling in the direction of the drag closes it from any distance; a fling back brings it back
                                     val flung = abs(v.y) > minFling && (abs(offsetY) < 1f || (v.y > 0) == (offsetY > 0))
-                                    DebugLog.detail("visore: rilascio offsetY=${offsetY.roundToInt()} h=$boxH vy=${v.y.roundToInt()} → " +
-                                        if (far || flung) "chiude" else "torna a posto")
+                                    DebugLog.detail("查看器：松手 offsetY=${offsetY.roundToInt()} h=$boxH vy=${v.y.roundToInt()} → " +
+                                        if (far || flung) "关闭" else "归位")
                                     if (far || flung) startClose() else springBack()
                                 }
                                 4 -> releaseSheet(v.y)

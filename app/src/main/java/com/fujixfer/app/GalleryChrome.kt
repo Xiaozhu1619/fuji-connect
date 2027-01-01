@@ -18,10 +18,15 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -58,7 +63,7 @@ import androidx.compose.ui.unit.dp
 // The parts of the gallery around the grid of photos: the top (bar, error banner, filter chips, work bar) and the
 // bottom (download strip, selection bar). The grid itself is still a ListView in activity_main.xml.
 
-data class ChipUi(val label: String, val selected: Boolean)
+data class ChipUi(val label: String, val selected: Boolean, val count: String)
 
 data class GalleryTopUi(
     val cardCount: Int = 1,
@@ -72,6 +77,7 @@ data class GalleryTopUi(
     val dated: Boolean = false,
     val dateLabel: String = "",
     val chips: List<ChipUi> = emptyList(),
+    val oldest: Boolean = false,
     val working: Boolean = false,
     val workLabel: String = "",
     val workCount: String = "",
@@ -94,6 +100,7 @@ class GalleryTopActions(
     val onDate: () -> Unit,
     val onClearDate: () -> Unit,
     val onFilter: (Int) -> Unit,
+    val onSort: () -> Unit,
     val onCard: (Int) -> Unit,
     val onLink: () -> Unit = {},
 )
@@ -102,7 +109,6 @@ class GalleryTopActions(
 fun GalleryTop(ui: GalleryTopUi, a: GalleryTopActions) {
     val c = MaterialTheme.colorScheme
     var slots by remember { mutableStateOf(false) }
-    var filters by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().height(58.dp).padding(start = 18.dp, end = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -129,23 +135,37 @@ fun GalleryTop(ui: GalleryTopUi, a: GalleryTopActions) {
                     }
                 }
             }
-            Box {
-                SkyButton(R.drawable.sky_filter, stringResource(R.string.sky_filter),
-                    ui.chips.drop(1).any { it.selected }) { filters = true }
-                DropdownMenu(shape = RoundedCornerShape(8.dp), containerColor = c.surfaceContainer,
-                        expanded = filters, onDismissRequest = { filters = false }) {
-                    ui.chips.forEachIndexed { i, chip ->
-                        DropdownMenuItem(text = { Text(chip.label) }, trailingIcon = {
-                            if (chip.selected) Icon(painterResource(R.drawable.ic_check), null, tint = c.onSurface)
-                        }, onClick = { filters = false; a.onFilter(i) })
+            SkyButton(R.drawable.gallery_select, stringResource(if (ui.allSelected) R.string.deselect_all else R.string.select_all),
+                ui.allSelected, a.onSelectAll)
+            SkyButton(R.drawable.sky_date, stringResource(R.string.filter_date), ui.dated, a.onDate)
+        }
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ui.chips.forEachIndexed { i, chip ->
+                val ink = if (chip.selected) c.onSurface else c.onSurfaceVariant
+                Box(Modifier.height(42.dp).drawBehind {
+                    if (chip.selected) {
+                        val y = size.height - 1.dp.toPx()
+                        drawLine(ink, Offset(0f, y), Offset(size.width, y), 2.dp.toPx())
                     }
-                    HorizontalDivider()
-                    DropdownMenuItem(text = { Text(stringResource(if (ui.allSelected) R.string.deselect_all else R.string.select_all)) },
-                        trailingIcon = { Icon(painterResource(R.drawable.ic_select_all), null) },
-                        onClick = { filters = false; a.onSelectAll() })
+                }.selectable(chip.selected, role = Role.Tab) { a.onFilter(i) }) {
+                    Row(Modifier.align(Alignment.Center).padding(horizontal = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(chip.label, color = ink, style = type(15, 21, medium = chip.selected))
+                        Text(chip.count, Modifier.padding(start = 5.dp), color = ink.copy(alpha = .72f), style = type(12, 17))
+                    }
                 }
             }
-            SkyButton(R.drawable.sky_date, stringResource(R.string.filter_date), ui.dated, a.onDate)
+        }
+        HorizontalDivider(color = c.outlineVariant)
+        Row(Modifier.padding(start = 18.dp, top = 9.dp, bottom = 4.dp)
+            .clip(RoundedCornerShape(16.dp)).background(c.surfaceContainerHigh)
+            .clickable(role = Role.Button, onClick = a.onSort).padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            val angle by animateFloatAsState(if (ui.oldest) 180f else 0f, tween(280), label = "dateSort")
+            Icon(painterResource(R.drawable.gallery_sort), null, Modifier.size(16.dp).rotate(angle), tint = c.onSurface)
+            Text(stringResource(if (ui.oldest) R.string.gallery_oldest else R.string.gallery_newest),
+                Modifier.padding(start = 6.dp), color = c.onSurface, style = type(12, 18, medium = true))
         }
         if (ui.dated) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 8.dp),

@@ -65,7 +65,7 @@ internal class UsbMedia(private val cache: File, private val engine: TransferEng
         // Paired JPG and RAF share a preview, but only within the same card and directory.
         raw[key]?.let { raf ->
             engine.rafPreview(raf, null)?.let { jpeg ->
-                UsbCamera.log("preview handle=${item.handle} RAF bytes=${jpeg.size}")
+                UsbCamera.log("预览图 句柄=${item.handle} RAF 字节数=${jpeg.size}")
                 return scaled(ImageDecoder.createSource(ByteBuffer.wrap(jpeg)), 2048)
             }
         }
@@ -81,7 +81,7 @@ internal class UsbMedia(private val cache: File, private val engine: TransferEng
                 if (!complete) return null
             }
             if (tmp.length() != photo.size) throw IOException("Short USB photo ${tmp.length()}/${photo.size}")
-            UsbCamera.log("preview handle=${item.handle} scaled from ${tmp.length()} bytes")
+            UsbCamera.log("预览图 句柄=${item.handle} 缩放前字节数=${tmp.length()}")
             return scaled(ImageDecoder.createSource(tmp), 2048)
         } finally {
             tmp.delete()
@@ -94,7 +94,7 @@ internal class UsbMedia(private val cache: File, private val engine: TransferEng
             val jpeg = previewBytes(item, grid) ?: return null
             Previews.put(item, jpeg)
         } catch (e: Exception) {
-            UsbCamera.log("preview handle=${item.handle} unavailable: $e")
+            UsbCamera.log("预览图 句柄=${item.handle} 不可用：$e")
             null
         }
     }
@@ -112,7 +112,7 @@ internal class UsbMedia(private val cache: File, private val engine: TransferEng
         return try {
             engine.thumbnail(item, extension, false)
         } catch (e: PtpResponseException) {
-            UsbCamera.log("GetThumb handle=${item.handle}: $e")
+            UsbCamera.log("GetThumb 句柄=${item.handle}：$e")
             null
         }
     }
@@ -124,7 +124,7 @@ internal class UsbMedia(private val cache: File, private val engine: TransferEng
             else -> null
         }
     } catch (e: Exception) {
-        UsbCamera.log("thumbnail handle=${item.handle} fallback: $e")
+        UsbCamera.log("缩略图 句柄=${item.handle} 启用备用方案：$e")
         null
     }
 
@@ -144,7 +144,7 @@ internal class UsbMedia(private val cache: File, private val engine: TransferEng
         try {
             decoder.setDataSource(source)
             return decoder.getScaledFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 768, 768)?.let(::encode)
-                .also { UsbCamera.log("video handle=${item.handle} poster=${it?.size} read=${reader.bytesRequested()}") }
+                .also { UsbCamera.log("视频 句柄=${item.handle} 封面=${it?.size} 已读=${reader.bytesRequested()}") }
         } finally {
             decoder.release()
             source.close()

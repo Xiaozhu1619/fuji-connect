@@ -58,13 +58,13 @@ import androidx.compose.ui.unit.dp
 
 /** The top bar of a full screen: back arrow and title. */
 @Composable
-internal fun ScreenBar(title: String, onBack: () -> Unit) {
+internal fun ScreenBar(title: String, onBack: (() -> Unit)? = null) {
     val c = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        GlassIconButton(onClick = onBack) {
+        if (onBack != null) GlassIconButton(onClick = onBack) {
             Icon(painterResource(R.drawable.ic_back), contentDescription = stringResource(R.string.back), Modifier.size(22.dp), tint = c.onSurface)
         }
-        if (title.isNotEmpty()) Text(title, Modifier.padding(start = 2.dp), color = c.onSurface, style = type(20, 28, medium = true))
+        if (title.isNotEmpty()) Text(title, Modifier.padding(start = if (onBack == null) 14.dp else 2.dp), color = c.onSurface, style = type(20, 28, medium = true))
     }
 }
 
@@ -105,10 +105,10 @@ class SettingGroup(val title: String, val rows: List<SettingRow>)
 
 /** "Settings": flat hairline groups on paper, no rounded cards. */
 @Composable
-fun SettingsScreen(groups: List<SettingGroup>, onBack: () -> Unit) {
+fun SettingsScreen(groups: List<SettingGroup>) {
     val c = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize()) {
-        ScreenBar(stringResource(R.string.cd_settings), onBack)
+        ScreenBar(stringResource(R.string.cd_settings))
         Column(
             Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
                 .padding(start = 18.dp, end = 18.dp, bottom = 24.dp),

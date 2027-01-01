@@ -46,6 +46,10 @@ object TransferState {
      * that network, 3 session and list.
      */
     @Volatile var connectStep: Int = 0
+    class WifiPrompt(val network: String, val open: Boolean) {
+        val answer = java.util.concurrent.CompletableFuture<Boolean>()
+    }
+    @Volatile var wifiPrompt: WifiPrompt? = null
     /** Files of the running download batch, in order (batchIndex is 1-based into it). */
     @Volatile var batch: List<ObjectInfo> = emptyList()
     /** Shown on the download screen after the connection dropped and the transfer resumed. */
@@ -70,7 +74,7 @@ object TransferState {
     @Volatile var wantedDays: Set<String> = emptySet()
 
     // EXIF metadata (position, film), read in the background after the listing and kept in SQLite
-    @Volatile var meta: Map<String, Meta> = emptyMap()
+    val meta = java.util.concurrent.ConcurrentHashMap<String, Meta>()
     @Volatile var metaVersion: Int = 0
     @Volatile var metaScanning: Boolean = false
     @Volatile var metaDone: Int = 0

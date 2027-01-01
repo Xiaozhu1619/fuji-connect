@@ -90,6 +90,24 @@ public final class ObjectInfo {
                 + clean(captureDate) + "\t" + width + "\t" + height;
     }
 
+    /** Preserve USB membership in the map album without changing the Wi-Fi listing format. */
+    public String toAlbumLine() {
+        return toLine() + "\t" + parentHandle + "\t" + usbSlot;
+    }
+
+    public static ObjectInfo fromAlbumLine(String line) {
+        String[] fields = line.split("\t", -1);
+        if (fields.length != 10) return null;
+        ObjectInfo item = fromLine(String.join("\t", java.util.Arrays.copyOf(fields, 8)));
+        if (item == null) return null;
+        try {
+            return new ObjectInfo(item.handle, item.storageId, item.format, item.size, item.filename,
+                    item.captureDate, item.width, item.height, Long.parseLong(fields[8]), Integer.parseInt(fields[9]));
+        } catch (NumberFormatException invalid) {
+            return null;
+        }
+    }
+
     /** Inverse of {@link #toLine}; null for a malformed line. */
     public static ObjectInfo fromLine(String line) {
         String[] f = line.split("\t", -1);

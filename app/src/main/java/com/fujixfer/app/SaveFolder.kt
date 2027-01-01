@@ -82,7 +82,7 @@ object SaveFolder {
             }
         }
         e.apply()
-        DebugLog.add("cartella di salvataggio: " + describe(c))
+        DebugLog.add("保存目录：" + describe(c))
     }
 
     /** The path set for [kind] (also when it is not in use now). */

@@ -127,17 +127,17 @@ public final class FujiBle {
 
     static String label(String ch) {
         switch (ch) {
-            case CH_SERIAL_NUMBER: return "numero di serie";
-            case CH_PAIRING_KEY: return "chiave di abbinamento";
-            case CH_DEVICE_NAME: return "nome del telefono";
-            case CH_IDENTIFICATION_NUMBER: return "numero di identificazione";
-            case CH_APP_INFO: return "informazioni app";
-            case CH_FUNCTION_LAUNCH_REQUEST: return "richiesta Wi-Fi";
-            case CH_AP_STATE: return "stato Wi-Fi";
-            case CH_STATE_ERROR_DETAILS: return "dettagli errore";
-            case CH_SSID: return "nome rete";
-            case CH_PASSPHRASE: return "password rete";
-            case CH_MAC_ADDRESS: return "indirizzo MAC";
+            case CH_SERIAL_NUMBER: return "序列号";
+            case CH_PAIRING_KEY: return "配对密钥";
+            case CH_DEVICE_NAME: return "手机名称";
+            case CH_IDENTIFICATION_NUMBER: return "识别码";
+            case CH_APP_INFO: return "应用信息";
+            case CH_FUNCTION_LAUNCH_REQUEST: return "Wi-Fi 请求";
+            case CH_AP_STATE: return "Wi-Fi 状态";
+            case CH_STATE_ERROR_DETAILS: return "错误详情";
+            case CH_SSID: return "网络名称";
+            case CH_PASSPHRASE: return "网络密码";
+            case CH_MAC_ADDRESS: return "MAC 地址";
             default: return ch;
         }
     }
@@ -181,7 +181,9 @@ public final class FujiBle {
                 byte[] key = Arrays.copyOfRange(md, 1, 5);
                 return new Advert(name, address, false, true, key, name.length() >= 4 ? name.substring(0, 4) : "");
             }
-            if (manufacturerData == null) return null; // neither generation
+            // Some scan records only contain the dedicated RED service UUID.
+            if (manufacturerData == null && !containsUuid(serviceUuids, SVC_CAMERA_INFORMATION_RED)
+                    && !containsUuid(serviceUuids, SVC_CONNECTED_DEVICE_INFORMATION_RED)) return null;
             String serial = "";
             if (md.length > 0) {
                 if (md.length != 6 || md[0] != 1) return null;
@@ -281,7 +283,7 @@ public final class FujiBle {
 
         private byte[] op(String ch, byte[] v) throws IOException {
             String svc = serviceOf(ch, red);
-            String what = (v == null ? "Lettura " : "Scrittura ") + label(ch);
+            String what = (v == null ? "读取 " : "写入 ") + label(ch);
             GattLink.GattException last = null;
             for (int attempt = 1; attempt <= 3; attempt++) {
                 try {
@@ -295,7 +297,7 @@ public final class FujiBle {
                     return null;
                 } catch (GattLink.GattException e) {
                     last = e;
-                    log.trace(what + " fallita, stato GATT " + e.getStatus() + " (tentativo " + attempt + ")");
+                    log.trace(what + " 失败，GATT 状态 " + e.getStatus() + "（尝试次数 " + attempt + ")");
                     if (attempt == 3) break;
                     if (!g.isBonded() && (e.needsBonding() || (red && e.getStatus() == 133))) {
                         bond(this);
@@ -315,28 +317,28 @@ public final class FujiBle {
         /** Steps XApp performs but that are not essential: failures are logged, not fatal. */
         void tryWrite(String ch, byte[] v) {
             if (!has(ch)) {
-                log.trace("assente: " + label(ch));
+                log.trace("缺少：" + label(ch));
                 return;
             }
             try {
                 write(ch, v);
             } catch (IOException e) {
-                log.trace("ignoro: " + e.getMessage());
+                log.trace("忽略：" + e.getMessage());
             }
         }
     }
 
     private static void bond(Cam c) throws IOException {
-        c.log.log("Conferma l'abbinamento Bluetooth sul telefono e sulla camera…");
+        c.log.log("请在手机和相机上确认蓝牙配对…");
         c.g.requestBond();
         for (int i = 0; i < 60 && !c.g.isBonded(); i++) c.g.sleep(500);
-        c.log.trace(c.g.isBonded() ? "bonding completato" : "bonding non completato entro 30 s");
+        c.log.trace(c.g.isBonded() ? "蓝牙绑定完成" : "30 秒内未完成蓝牙绑定");
     }
 
     /** First registration. The camera must be in "pairing" mode (Bluetooth settings on the body). */
     public static Pairing pair(GattLink g, Advert adv, String phoneName, Log log) throws IOException {
-        if (!adv.pairingMode) throw new IOException("La camera non è in modalità abbinamento");
-        log.trace("abbinamento " + (adv.red ? "RED" : "legacy") + " con " + adv.name + " " + adv.address);
+        if (!adv.pairingMode) throw new IOException("相机未处于配对模式");
+        log.trace("配对 " + (adv.red ? "RED" : "legacy") + "，设备 " + adv.name + " " + adv.address);
         Cam c = new Cam(g, adv.red, log);
         if (adv.red) return redHandshake(c, adv.address, adv.name, 0, phoneName, true, 40);
         return legacyHandshake(c, adv.address, adv.name, adv.pairingKey, phoneName);
@@ -344,13 +346,13 @@ public final class FujiBle {
 
     /** Every later connection to a camera paired before. Returns the record to keep (may be updated). */
     public static Pairing reconnect(GattLink g, Pairing p, String phoneName, Log log) throws IOException {
-        log.trace("riconnessione " + (p.red ? "RED" : "legacy") + " con " + p.name + " " + p.address);
+        log.trace("重新连接 " + (p.red ? "RED" : "legacy") + "，设备 " + p.name + " " + p.address);
         Cam c = new Cam(g, p.red, log);
         if (p.red) return redHandshake(c, p.address, p.name, p.identificationNumber, phoneName, false, 40);
         if (p.pairingKey == null) {
             // Pairing owned by XApp: the key is in XApp's private storage. The link XApp opened is already
             // authenticated, so the camera may accept requests without it.
-            log.trace("legacy senza chiave: uso il collegamento già autenticato");
+            log.trace("传统模式无密钥，复用已认证的连接");
             return p;
         }
         return legacyHandshake(c, p.address, p.name, p.pairingKey, phoneName);
@@ -365,16 +367,16 @@ public final class FujiBle {
      */
     public static Pairing adopt(GattLink g, String address, String name, String phoneName, Log log) throws IOException {
         if (!g.has(SVC_CAMERA_CONTROL, CH_FUNCTION_LAUNCH_REQUEST)) {
-            throw new IOException("Il dispositivo " + name + " non sembra una fotocamera Fujifilm");
+            throw new IOException("设备 " + name + " 可能不是富士相机");
         }
         boolean red = g.has(SVC_CONNECTED_DEVICE_INFORMATION_RED, CH_IDENTIFICATION_NUMBER);
-        log.trace("riuso abbinamento esistente, tipo " + (red ? "RED" : "legacy") + ", bonded=" + g.isBonded());
+        log.trace("复用已有配对，类型 " + (red ? "RED" : "legacy") + "，已绑定=" + g.isBonded());
         Cam c = new Cam(g, red, log);
         if (red) {
             try {
                 return redHandshake(c, address, name, 0, phoneName, false, 6);
             } catch (CameraNotConfirmedException e) {
-                throw new IOException("La camera non risulta abbinata a questo telefono. Usa \"Abbina nuova camera\".");
+                throw new IOException("相机尚未与此手机配对，请选择「配对新相机」。");
             }
         }
         byte[] key = null;
@@ -383,7 +385,7 @@ public final class FujiBle {
                 byte[] v = c.read(CH_PAIRING_KEY);
                 if (v.length == 4 && (v[0] | v[1] | v[2] | v[3]) != 0) key = v;
             } catch (IOException e) {
-                log.trace("chiave non leggibile dalla camera (normale): " + e.getMessage());
+                log.trace("无法从相机读取密钥（正常）：" + e.getMessage());
             }
         }
         if (key != null) return legacyHandshake(c, address, name, key, phoneName);
@@ -396,15 +398,15 @@ public final class FujiBle {
         private static final long serialVersionUID = 1L;
 
         CameraNotConfirmedException() {
-            super("La camera non ha confermato l'abbinamento. Conferma sul display della camera e riprova.");
+            super("相机未确认配对，请在相机屏幕上确认后重试。");
         }
     }
 
     private static Pairing legacyHandshake(Cam c, String address, String name, byte[] key, String phoneName)
             throws IOException {
         String serial = readSerial(c);
-        if (!c.has(CH_PAIRING_KEY)) throw new IOException("La camera non espone il servizio di abbinamento Bluetooth");
-        c.log.log("Invio chiave di abbinamento…");
+        if (!c.has(CH_PAIRING_KEY)) throw new IOException("相机未提供蓝牙配对服务");
+        c.log.log("正在发送配对密钥…");
         c.write(CH_PAIRING_KEY, key);
         writeNameAndApp(c, phoneName);
         String shortSerial = name.length() >= 4 ? name.substring(0, 4) : "";
@@ -416,7 +418,7 @@ public final class FujiBle {
         GattLink g = c.g;
         String idSvc = serviceOf(CH_IDENTIFICATION_NUMBER, true);
         if (!c.has(CH_IDENTIFICATION_NUMBER)) {
-            throw new IOException("La camera non espone il numero di identificazione Bluetooth");
+            throw new IOException("相机未提供蓝牙识别码");
         }
         // XApp skips this first write on some phone brands; it is not needed for the rest to work.
         if (newPairing) c.tryWrite(CH_DEVICE_NAME, nameBytes(phoneName));
@@ -425,9 +427,9 @@ public final class FujiBle {
             byte[] v;
             try {
                 v = g.read(idSvc, CH_IDENTIFICATION_NUMBER);
-                c.log.trace("R numero di identificazione = " + hex(v));
+                c.log.trace("读取识别码 = " + hex(v));
             } catch (GattLink.GattException e) {
-                c.log.trace("Lettura numero di identificazione: stato GATT " + e.getStatus());
+                c.log.trace("读取识别码：GATT 状态 " + e.getStatus());
                 if (!e.needsBonding() && e.getStatus() != 133) throw e;
                 if (!g.isBonded()) bond(c);
                 else g.sleep(1000);
@@ -435,7 +437,7 @@ public final class FujiBle {
             }
             long n = v.length >= 4 ? Ptp.u32(v, 0) : 0;
             if (n == 0) {
-                if (i == 0) c.log.log("Conferma l'abbinamento sul display della camera…");
+                if (i == 0) c.log.log("请在相机屏幕上确认配对…");
                 g.sleep(1000);
                 continue;
             }
@@ -457,7 +459,7 @@ public final class FujiBle {
     public static WifiCredentials launchWifi(GattLink g, boolean red, long timeoutMs, Log log) throws IOException {
         Cam c = new Cam(g, red, log);
         if (!c.has(CH_FUNCTION_LAUNCH_REQUEST)) {
-            throw new IOException("Questa camera non accetta l'avvio del Wi-Fi via Bluetooth");
+            throw new IOException("此相机不支持通过蓝牙启动 Wi-Fi");
         }
         prepareLikeXApp(g, red, log);
         boolean hasState = c.has(CH_AP_STATE);
@@ -465,15 +467,15 @@ public final class FujiBle {
             try {
                 g.enableNotifications(serviceOf(CH_AP_STATE, red), CH_AP_STATE);
             } catch (IOException e) {
-                log.trace("notifiche stato Wi-Fi non attive (" + e.getMessage() + "): leggo a intervalli");
+                log.trace("Wi-Fi 状态通知未启用（" + e.getMessage() + "），改为定时查询");
             }
         }
         int state = hasState ? c.readU16(CH_AP_STATE) : -1;
-        log.trace("stato Wi-Fi iniziale 0x" + Integer.toHexString(state));
+        log.trace("Wi-Fi 初始状态 0x" + Integer.toHexString(state));
         long requestAt = System.nanoTime();
         final long firstRequestAt = requestAt;
         if (!launched(state)) {
-            log.log("Chiedo alla camera di accendere il Wi-Fi…");
+            log.log("正在请求相机开启 Wi-Fi…");
             c.write(CH_FUNCTION_LAUNCH_REQUEST, u16(LAUNCH_IN_CAMERA_VIEWING));
         }
         if (!hasState) g.sleep(3000); // no way to observe it: give the access point time to come up
@@ -486,12 +488,12 @@ public final class FujiBle {
         boolean sawLaunching = false;
         while (hasState && !launched(state)) {
             if (System.nanoTime() > deadline) {
-                throw new IOException("La camera non ha acceso il Wi-Fi entro " + timeoutMs / 1000 + " s");
+                throw new IOException("相机开启 Wi-Fi 超时，等待 " + timeoutMs / 1000 + " s");
             }
             byte[] v = g.awaitNotification(CH_AP_STATE, 1000);
             int before = state;
             state = v != null && v.length >= 2 ? Ptp.u16(v, 0) : c.readU16(CH_AP_STATE);
-            if (state != before) log.trace("stato Wi-Fi 0x" + Integer.toHexString(state) + (v != null ? " (notifica)" : ""));
+            if (state != before) log.trace("Wi-Fi 状态 0x" + Integer.toHexString(state) + (v != null ? "（通知）" : ""));
             if (state == AP_LAUNCHING) sawLaunching = true;
             long sinceRequest = (System.nanoTime() - requestAt) / 1_000_000L;
             // A request the camera turns down comes back at once as a "not launched" notification (X-M5: 70-110 ms
@@ -504,8 +506,8 @@ public final class FujiBle {
                 int why = c.has(CH_STATE_ERROR_DETAILS) ? c.readU16(CH_STATE_ERROR_DETAILS) : 0;
                 if (why == ERR_CAMERA_BUSY_SHORT) {
                     quickRetries++;
-                    log.trace("richiesta rifiutata subito dopo " + sinceRequest + " ms (camera occupata, errore 2): riprovo tra "
-                            + BUSY_RETRY_MS + " ms, tentativo " + (quickRetries + 1));
+                    log.trace("请求被拒绝，耗时 " + sinceRequest + " ms（相机忙，错误 2），下次重试等待 "
+                            + BUSY_RETRY_MS + " ms，尝试次数 " + (quickRetries + 1));
                     lastRefusedAt = requestAt;
                     g.sleep(BUSY_RETRY_MS);
                     requestAt = System.nanoTime(); // before the write: the answer can arrive before the write returns
@@ -516,15 +518,15 @@ public final class FujiBle {
             }
             if (quickRetries > 0 && !acceptedLogged && v == null && sinceRequest >= 900) {
                 acceptedLogged = true;
-                log.trace("richiesta accettata al tentativo " + (quickRetries + 1) + ": la camera rifiutava ancora "
-                        + (lastRefusedAt - firstRequestAt) / 1_000_000L + " ms dopo la prima richiesta e ha accettato quella a "
+                log.trace("请求已接受，尝试次数 " + (quickRetries + 1) + "，首次请求后仍被拒绝的时间 "
+                        + (lastRefusedAt - firstRequestAt) / 1_000_000L + " ms，成功时间 "
                         + (requestAt - firstRequestAt) / 1_000_000L + " ms");
             }
             boolean fellBack = state == AP_NOT_LAUNCHED && sawLaunching;
             quietPolls = state == before ? quietPolls + 1 : 0;
             if (fellBack || (state == AP_NOT_LAUNCHED && quietPolls >= 3)) {
                 int err = c.has(CH_STATE_ERROR_DETAILS) ? c.readU16(CH_STATE_ERROR_DETAILS) : 0;
-                log.trace("dettagli errore camera = " + err);
+                log.trace("相机错误详情 = " + err);
                 if (err == ERR_CAMERA_BUSY_SHORT && busyRetries++ < 5) {
                     g.sleep(200);
                     c.write(CH_FUNCTION_LAUNCH_REQUEST, u16(LAUNCH_IN_CAMERA_VIEWING));
@@ -537,13 +539,13 @@ public final class FujiBle {
             }
         }
         String ssid = string(c.read(CH_SSID));
-        if (ssid.isEmpty()) throw new IOException("La camera non ha comunicato il nome della rete Wi-Fi");
+        if (ssid.isEmpty()) throw new IOException("相机未提供 Wi-Fi 名称");
         String pass = "";
         if (c.has(CH_PASSPHRASE)) {
             try {
                 pass = string(c.read(CH_PASSPHRASE));
             } catch (GattLink.GattException e) {
-                log.log("Password Wi-Fi non leggibile (" + e.getStatus() + "), provo senza");
+                throw new IOException("无法读取相机 Wi-Fi 密码，请重新连接（GATT " + e.getStatus() + "）", e);
             }
         }
         String bssid = "";
@@ -554,7 +556,7 @@ public final class FujiBle {
                 // optional
             }
         }
-        log.trace("Wi-Fi: SSID " + ssid + ", password " + (pass.isEmpty() ? "assente" : pass.length() + " caratteri")
+        log.trace("Wi-Fi: SSID " + ssid + "，密码" + (pass.isEmpty() ? "缺失" : pass.length() + " 个字符")
                 + ", BSSID " + (bssid.isEmpty() ? "-" : bssid));
         return new WifiCredentials(ssid, pass, bssid);
     }
@@ -573,20 +575,20 @@ public final class FujiBle {
         // connections where it did not ask, the request went through at once (log of 11-13 Nov). Written first,
         // the camera handles it during the subscriptions below.
         writeQuietly(g, SVC_CURRENT_TIME, CH_UTC_AND_TIMEZONE, utcAndTimeZone(System.currentTimeMillis(),
-                java.util.TimeZone.getDefault()), "ora UTC e fuso", log);
-        subscribe(g, SVC_CAMERA_STATE, CH_AP_STATE, "stato Wi-Fi", log);
-        subscribe(g, SVC_CAMERA_STATE, CH_TRANSFER_STATE, "stato trasferimento", log);
-        subscribe(g, SVC_CAMERA_STATE, CH_DATE_SYNC_STATE, "sincronizzazione data", log);
-        subscribe(g, SVC_CAMERA_STATE, CH_LOCATION_SYNC_STATE, "sincronizzazione posizione", log);
-        subscribe(g, startup, CH_REMOTE_BOOT_SETTING, "avvio remoto", log);
-        readQuietly(g, SVC_CAMERA_STATE, CH_TRANSFER_STATE, "stato trasferimento", log);
-        subscribe(g, SVC_CAMERA_SETTING, CH_SSID, "nome rete", log);
-        subscribe(g, SVC_CAMERA_SETTING, CH_LOGGING_SETTING, "impostazione log", log);
-        writeQuietly(g, SVC_CAMERA_SETTING, CH_IMAGE_TRANSFER_SETTING_EX, new byte[]{1}, "trasferimento immagini ex", log);
-        subscribe(g, SVC_CAMERA_STATE, CH_CAMERA_VITAL_STATE, "stato camera", log);
-        subscribe(g, SVC_CAMERA_SETTING, CH_LOCATION_SYNC_SETTING, "impostazione posizione", log);
-        subscribe(g, SVC_CAMERA_SETTING, CH_IMAGE_RESIZE_SETTING, "ridimensionamento immagini", log);
-        subscribe(g, SVC_CAMERA_SETTING, CH_LOCATION_SYNC_CYCLE, "intervallo posizione", log);
+                java.util.TimeZone.getDefault()), "UTC 时间和时区", log);
+        subscribe(g, SVC_CAMERA_STATE, CH_AP_STATE, "Wi-Fi 状态", log);
+        subscribe(g, SVC_CAMERA_STATE, CH_TRANSFER_STATE, "传输状态", log);
+        subscribe(g, SVC_CAMERA_STATE, CH_DATE_SYNC_STATE, "日期同步", log);
+        subscribe(g, SVC_CAMERA_STATE, CH_LOCATION_SYNC_STATE, "位置同步", log);
+        subscribe(g, startup, CH_REMOTE_BOOT_SETTING, "远程启动", log);
+        readQuietly(g, SVC_CAMERA_STATE, CH_TRANSFER_STATE, "传输状态", log);
+        subscribe(g, SVC_CAMERA_SETTING, CH_SSID, "网络名称", log);
+        subscribe(g, SVC_CAMERA_SETTING, CH_LOGGING_SETTING, "日志设置", log);
+        writeQuietly(g, SVC_CAMERA_SETTING, CH_IMAGE_TRANSFER_SETTING_EX, new byte[]{1}, "扩展图像传输", log);
+        subscribe(g, SVC_CAMERA_STATE, CH_CAMERA_VITAL_STATE, "相机状态", log);
+        subscribe(g, SVC_CAMERA_SETTING, CH_LOCATION_SYNC_SETTING, "位置设置", log);
+        subscribe(g, SVC_CAMERA_SETTING, CH_IMAGE_RESIZE_SETTING, "图像缩放", log);
+        subscribe(g, SVC_CAMERA_SETTING, CH_LOCATION_SYNC_CYCLE, "位置更新间隔", log);
         // On the subscription the X-M5 notifies DATE_SYNC_STATE = 1 even with the time just written (13 Nov, 20:50,
         // and the Wi-Fi request was still refused for ~1.1 s). XApp answers every such notification with the time
         // (BTCameraModel.analyzeChangeCharacteristic -> setChUTCAndTimeZone): do the same once here. The position
@@ -596,10 +598,10 @@ public final class FujiBle {
             byte[] dateAsked = g.has(SVC_CAMERA_STATE, CH_DATE_SYNC_STATE) ? g.awaitNotification(CH_DATE_SYNC_STATE, 0) : null;
             if (dateAsked != null && dateAsked.length > 0 && dateAsked[0] != 0) {
                 writeQuietly(g, SVC_CURRENT_TIME, CH_UTC_AND_TIMEZONE, utcAndTimeZone(System.currentTimeMillis(),
-                        java.util.TimeZone.getDefault()), "ora UTC e fuso (chiesta dalla camera)", log);
+                        java.util.TimeZone.getDefault()), "UTC 时间和时区（相机请求）", log);
             }
         } catch (IOException e) {
-            log.trace("richiesta data non letta: " + e.getMessage());
+            log.trace("无法读取日期请求：" + e.getMessage());
         }
     }
 
@@ -630,34 +632,34 @@ public final class FujiBle {
      */
     public static void notifyUserStop(GattLink g, boolean red, Log log) {
         writeQuietly(g, serviceOf(CH_DISCONNECTED_REASON, red), CH_DISCONNECTED_REASON, new byte[]{1, 0},
-                "motivo disconnessione (utente)", log);
+                "断开原因（用户操作）", log);
         writeQuietly(g, serviceOf(CH_IMAGE_RECEIVE_STATE, red), CH_IMAGE_RECEIVE_STATE, new byte[]{0},
-                "ricezione immagini spenta", log);
+                "已关闭图像接收", log);
     }
 
     private static void subscribe(GattLink g, String svc, String ch, String what, Log log) {
         if (!g.has(svc, ch)) {
-            log.trace("assente: " + what);
+            log.trace("缺少：" + what);
             return;
         }
         try {
             g.enableNotifications(svc, ch);
-            log.trace("notifiche attive: " + what);
+            log.trace("已启用通知：" + what);
         } catch (IOException e) {
-            log.trace("notifiche " + what + " non attive: " + e.getMessage());
+            log.trace("通知 " + what + " 未启用：" + e.getMessage());
         }
     }
 
     private static void writeQuietly(GattLink g, String svc, String ch, byte[] v, String what, Log log) {
         if (!g.has(svc, ch)) {
-            log.trace("assente: " + what);
+            log.trace("缺少：" + what);
             return;
         }
         try {
             log.trace("W " + what + " <- " + hex(v));
             g.write(svc, ch, v);
         } catch (IOException e) {
-            log.trace("ignoro: " + what + ": " + e.getMessage());
+            log.trace("忽略：" + what + ": " + e.getMessage());
         }
     }
 
@@ -666,26 +668,26 @@ public final class FujiBle {
         try {
             log.trace("R " + what + " = " + hex(g.read(svc, ch)));
         } catch (IOException e) {
-            log.trace("lettura " + what + " non riuscita: " + e.getMessage());
+            log.trace("读取 " + what + " 失败：" + e.getMessage());
         }
     }
 
     public static String errorText(int err) {
         switch (err) {
-            case 1: return "La camera sta usando la funzione FTP";
-            case 2: return "La camera è occupata, riprova tra un attimo";
-            case 3: return "La camera è occupata (registrazione o elaborazione in corso)";
-            case 4: return "Termina l'operazione in corso sulla camera e riprova";
-            case 5: return "Completa la configurazione iniziale della camera (data, lingua…)";
-            case 6: return "La camera è in modalità USB: scollega il cavo";
+            case 1: return "相机正在使用 FTP";
+            case 2: return "相机正忙，请稍后重试";
+            case 3: return "相机正忙（正在录制或处理）";
+            case 4: return "请先结束相机上的操作再重试";
+            case 5: return "请先完成相机初始设置（日期、语言等）";
+            case 6: return "相机处于 USB 模式，请拔掉数据线";
             case 7:
-            case 8: return "La camera è in modalità scatto remoto (tethering)";
-            case 9: return "La camera è in modalità conversione RAW via USB";
-            case 10: return "La camera è in modalità webcam";
-            case 11: return "La camera è in modalità Live remoto";
-            case 12: return "La camera ha immagini in attesa di trasferimento automatico";
-            case 13: return "La camera sta usando Frame.io";
-            default: return "La camera ha rifiutato di accendere il Wi-Fi";
+            case 8: return "相机处于联机拍摄模式";
+            case 9: return "相机处于 USB RAW 转换模式";
+            case 10: return "相机处于网络摄像头模式";
+            case 11: return "相机处于远程实时取景模式";
+            case 12: return "相机有待自动传输的图像";
+            case 13: return "相机正在使用 Frame.io";
+            default: return "相机拒绝开启 Wi-Fi";
         }
     }
 
@@ -700,7 +702,7 @@ public final class FujiBle {
         try {
             return string(c.read(CH_SERIAL_NUMBER));
         } catch (IOException e) {
-            c.log.trace("numero di serie non leggibile: " + e.getMessage());
+            c.log.trace("无法读取序列号：" + e.getMessage());
             return "";
         }
     }

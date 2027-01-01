@@ -96,6 +96,7 @@ internal fun Activity.forgetCameraDialog(changed: () -> Unit): AppDialog {
         confirm = getString(R.string.forget),
         dismiss = getString(R.string.cancel),
         onConfirm = {
+            LocationSyncService.disable(this)
             getSharedPreferences("fuji", Context.MODE_PRIVATE).edit().remove(TransferService.PREF_PAIRING).apply()
             changed()
         },
@@ -142,12 +143,12 @@ internal fun Activity.shareLog() {
     }
     val header = buildString {
         appendLine("${getString(R.string.app_name)} $version — ${getString(R.string.cd_log)}")
-        appendLine("Creato: " + java.text.DateFormat.getDateTimeInstance().format(Date()))
-        appendLine("Telefono: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
-        appendLine("Camera: ${st.cameraName.ifEmpty { "—" }} · ${st.connectionLabel.ifEmpty { "—" }} · " +
-            (if (st.connected) "connessa, ${st.objects.size} file" else "non connessa"))
-        appendLine("Stato: ${st.status}")
-        append("Righe con «·»: dettaglio (comandi alla camera, rete, visualizzatore). «w+N» = secondi dall'ingresso nel Wi-Fi della camera.")
+        appendLine("生成时间：" + java.text.DateFormat.getDateTimeInstance().format(Date()))
+        appendLine("手机：${Build.MANUFACTURER} ${Build.MODEL}，Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+        appendLine("相机： ${st.cameraName.ifEmpty { "—" }} · ${st.connectionLabel.ifEmpty { "—" }} · " +
+            (if (st.connected) "已连接，${st.objects.size} 个文件" else "未连接"))
+        appendLine("状态：${st.status}")
+        append("以「·」标记的是详细记录（相机命令、网络、查看器）。「w+N」表示加入相机 Wi-Fi 后经过的秒数。")
     }
     val f = DebugLog.export(this, header)
     if (f == null) {
@@ -161,6 +162,6 @@ internal fun Activity.shareLog() {
         .putExtra(Intent.EXTRA_SUBJECT, "${getString(R.string.app_name)} — ${f.name}")
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     send.clipData = android.content.ClipData.newRawUri(f.name, uri) // the chooser's targets get the grant too
-    DebugLog.detail("registro condiviso: ${f.name}, ${f.length() / 1024} kB")
+    DebugLog.detail("已分享日志：${f.name}，${f.length() / 1024} kB")
     startActivity(Intent.createChooser(send, getString(R.string.share_log)))
 }

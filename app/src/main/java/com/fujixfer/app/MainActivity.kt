@@ -22,6 +22,9 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.Modifier
@@ -82,10 +85,23 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
         const val ACTION_USB_PERMISSION = "com.fujixfer.app.USB_PERMISSION"
     }
 
+    private var oldestFirst = false
     private enum class Filter { ALL, JPG, RAW, VIDEO }
 
     // screens: one root (AppRoot), the layers shown or hidden from onChanged and the user's actions
     private var homeWhileLinked by mutableStateOf(false)
+    private var liveChosen by mutableStateOf(false)
+    private var liveAfterConnect = false
+
+    private fun chooseMode(live: Boolean) {
+        if (live && TransferState.connected && TransferState.connectionLabel == "USB") {
+            android.widget.Toast.makeText(this, R.string.live_wifi, android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
+        if (live && !TransferState.connected) selectTransport(true)
+        if (!live) liveAfterConnect = false
+        liveChosen = live
+    }
     private var finishingLink by mutableStateOf(false)
     private var appearance by mutableStateOf(Appearance.System)
 
@@ -96,7 +112,8 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
             onChanged()
         }
     }
-    private var homeLaunch by mutableIntStateOf(0)
+    private var activeTab by mutableStateOf(AppTab.Camera)
+    private val lensIntro = androidx.compose.animation.core.Animatable(0f)
     private var showConnect by mutableStateOf(true)
     private var showConnecting by mutableStateOf(false)
     private var showError by mutableStateOf(false)
@@ -130,7 +147,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
     private val shownList: List<ObjectInfo>
         get() {
             val all = if (inCache) cache.orEmpty() else TransferState.objects
-            val slot = if (TransferState.cardCount == 2) cardFilter else 0
+            val slot = if (!inCache && TransferState.cardCount == 2) cardFilter else 0
             if (all !== slotSource || slot != visibleSlot) {
                 slotSource = all
                 visibleSlot = slot
@@ -166,6 +183,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
     private val dimRunnable = Runnable { if (awakeArmed) applyDim(true) }
     /** A confirmation, over everything (null = none). */
     private var appDialog by mutableStateOf<AppDialog?>(null)
+    private var wifiPrompt by mutableStateOf<TransferState.WifiPrompt?>(null)
 
     /** The user went back to the gallery: downloads go on, a strip (and the notification) bring them back. */
     private var downloadsHidden = false
@@ -391,10 +409,10 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
             val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
             if (!usbDiscovery.permission(device?.deviceName, granted)) return
             if (device != null && granted) {
-                UsbCamera.log("permission granted device=${UsbCamera.id(device)}")
+                UsbCamera.log("USB 权限已授予，设备=${UsbCamera.id(device)}")
                 startUsb(device)
             } else {
-                UsbCamera.log("permission denied or device missing", error = true)
+                UsbCamera.log("未获 USB 权限或设备已移除", error = true)
                 TransferState.statusIsError = true
                 TransferState.status = getString(R.string.usb_denied)
                 TransferState.errorDetail = TransferState.status
@@ -407,6 +425,9 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("homeWhileLinked", homeWhileLinked)
+        outState.putBoolean("liveChosen", liveChosen)
+        outState.putBoolean("liveAfterConnect", liveAfterConnect)
+        outState.putString("homeTab", activeTab.name)
         if (doneOpen) outState.putLong("visibleBatch", doneUi.id)
         super.onSaveInstanceState(outState)
     }
@@ -416,16 +437,13 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
         val bars = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         homeWhileLinked = savedInstanceState?.getBoolean("homeWhileLinked") == true
+        liveChosen = savedInstanceState?.getBoolean("liveChosen") == true
+        liveAfterConnect = savedInstanceState?.getBoolean("liveAfterConnect") == true
         LegacyPairing.migrate(this)
         DebugLog.init(this)
-        // The offline gallery is shown without TransferService. Load only the display orientations
-        // already stored on the phone, before any cached thumbnail is decoded by Thumbs.
+        // Restore GPS and orientation for the cached gallery.
         if (TransferState.meta.isEmpty()) {
-            TransferState.meta = try {
-                MetaStore(this).use { it.loadOrientations() }
-            } catch (_: Exception) {
-                emptyMap()
-            }
+            runCatching { MetaStore(this).use { TransferState.meta.putAll(it.loadMetadata()) } }
         }
         Thumbs.init(this)
         Previews.init(this)
@@ -438,7 +456,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
                 onBatchEnded(last, wasVisible = visible, restoring = true)
             }
         }
-        languageAtCreation = AppLanguage.label(this)
+        activeTab = AppTab.entries.find { it.name == savedInstanceState?.getString("homeTab") } ?: AppTab.Camera
         appearance = Appearance.read(this)
         setContent { FujiTheme(appearance) { AppRoot() } }
         onBackPressedDispatcher.addCallback(this, backCallback)
@@ -502,6 +520,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
     }
 
     private fun goBack() {
+        LiveFeed.current?.let { it.stop(); return }
         val v = viewer
         if (v != null && v.showing) {
             v.requestClose() // the viewer closes into its grid cell
@@ -552,6 +571,10 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
             onChanged()
             return
         }
+        if (showConnect && activeTab != AppTab.Camera) {
+            openTab(AppTab.Camera)
+            return
+        }
         if (showConnect && manualOpen) {
             manualOpen = false
             onChanged()
@@ -577,7 +600,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
 
     override fun onStart() {
         super.onStart()
-        homeLaunch++
+        LocationSyncService.resumeIfEnabled(this)
         Thumbs.onLoaded = {
             // many thumbnails arrive in a burst: one refresh per frame, of the visible cells only
             if (!thumbRefreshPosted) {
@@ -593,11 +616,12 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
         TransferState.add(this)
         permTick++ // a permission or the battery limit may have changed in Android's settings
         onChanged()
-        DebugLog.add("app in primo piano")
+        DebugLog.add("应用进入前台")
     }
 
     override fun onStop() {
-        DebugLog.add("app in background")
+        DebugLog.add("应用进入后台")
+        if (!isChangingConfigurations) LiveFeed.current?.stop()
         viewer?.player?.pause() // not on screen: no sound from a video nobody sees
         Thumbs.onLoaded = null
         TransferState.remove(this)
@@ -661,7 +685,17 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
             onBanner = { showLog() },
             onDate = { openDate() },
             onClearDate = { clearDate() },
+            onSort = {
+                oldestFirst = !oldestFirst
+                gridScrollRow = 0
+                gridScrollToken++
+                rebuildRows()
+                updateChips()
+                updateBottom()
+            },
             onFilter = { i ->
+                gridScrollRow = 0
+                gridScrollToken++
                 filter = Filter.values()[i]
                 rebuildRows()
                 updateBottom()
@@ -690,8 +724,8 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
     private fun Layer(visible: Boolean, content: @Composable () -> Unit) {
         androidx.compose.animation.AnimatedVisibility(
             visible,
-            enter = androidx.compose.animation.fadeIn(),
-            exit = androidx.compose.animation.fadeOut(),
+            enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(210)),
+            exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(160)),
         ) { content() }
     }
 
@@ -704,53 +738,41 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
     private fun AppRoot() {
         val c = androidx.compose.material3.MaterialTheme.colorScheme
         // The full-screen viewer and dim display keep a black backdrop in both themes.
-        val darkChrome = androidx.compose.foundation.isSystemInDarkTheme() || viewerHost != null || dimmed
+        val live = LiveFeed.current
+        val darkChrome = live != null || androidx.compose.foundation.isSystemInDarkTheme() || viewerHost != null || dimmed
         androidx.compose.runtime.DisposableEffect(darkChrome) {
             val controller = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
             controller.isAppearanceLightStatusBars = !darkChrome
             controller.isAppearanceLightNavigationBars = !darkChrome
             onDispose { }
         }
+        if (live != null) {
+            LiveScreen(live)
+            return
+        }
         androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().paperSurface()) {
             androidx.compose.animation.AnimatedVisibility(
                 visible = showConnect || showConnecting || finishingLink,
                 modifier = Modifier.fillMaxSize(),
                 enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(280)) +
-                    androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(340, easing = OpticalEnter)) { -it / 6 },
+                    androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(320, easing = OpticalEnter)) { -it / 6 },
                 exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(220)) +
-                    androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(260, easing = OpticalExit)) { -it / 6 },
+                    androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(230, easing = OpticalExit)) { -it / 6 },
             ) {
-                OrbitHome(
-                    ui = connectUi,
-                    ssid = ssidText, onSsid = { ssidText = it },
-                    pass = passText, onPass = { passText = it },
-                    a = ConnectActions(
-                        onWifi = { selectTransport(true) },
-                        onUsb = { selectTransport(false) },
-                        onConnect = { connectClicked() },
-                        onRepair = { startBle(TransferService.ACTION_PAIR_BLE) },
-                        onForget = { confirmForget() },
-                        onManualToggle = { manualOpen = !manualOpen; connectUi = connectUi.copy(manualOpen = manualOpen) },
-                        onManualConnect = { startWifi() },
-                        onLog = { showLog() },
-                        onShareLog = { shareLog() },
-                        onSavedGallery = { openSavedGallery() },
-                        onSettings = { settingsLauncher.launch(Intent(this@MainActivity, SettingsActivity::class.java)) },
-                        onFrame = { startActivity(Intent(this@MainActivity, PhotoFrameActivity::class.java)) },
-                    ),
-                    stage = connectingUi, linking = showConnecting || finishingLink,
-                    finishing = finishingLink, connected = homeWhileLinked,
-                    launch = homeLaunch, reveal = !permsOpen,
-                    onReturn = { homeWhileLinked = false; onChanged() },
-                    onDisconnect = { confirmDisconnect() },
-                    onCancel = {
-                        if (usbDiscovery.pending() && !usbDiscovery.starting()) {
-                            usbSearch?.cancel()
-                            usbDiscovery.reset()
-                            onChanged()
-                        } else sendAction(TransferService.ACTION_DISCONNECT)
-                    },
-                )
+                HomeTabs(activeTab, showConnecting || finishingLink, ::openTab) { tab ->
+                    when (tab) {
+                        AppTab.Camera -> CameraPage()
+                        AppTab.Map -> PhotoMapPage()
+                        AppTab.Frame -> PhotoFrameTab()
+                        AppTab.Settings -> remember { SettingsTab(this@MainActivity) }.Content(
+                            appearance, onAppearance = { appearance = it },
+                            onPair = {
+                                openTab(AppTab.Camera)
+                                if (!TransferState.connected && !TransferState.busy) startBle(TransferService.ACTION_PAIR_BLE)
+                            },
+                        )
+                    }
+                }
             }
         androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
             Layer(showError) {
@@ -766,9 +788,9 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
             androidx.compose.animation.AnimatedVisibility(
                 visible = showGallery && !finishingLink,
                 enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(280)) +
-                    androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(360, easing = OpticalEnter)) { it / 5 },
+                    androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(320, easing = OpticalEnter)) { it / 5 },
                 exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(220)) +
-                    androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(260, easing = OpticalExit)) { it / 5 },
+                    androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(230, easing = OpticalExit)) { it / 5 },
             ) {
                 androidx.compose.foundation.layout.Column(Modifier.fillMaxSize().paperSurface()) {
                     GalleryTop(galleryTopUi, galleryTopActions)
@@ -805,8 +827,10 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
                         }
                         androidx.compose.animation.AnimatedVisibility(
                             visible = barVisible, modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter),
-                            enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.slideInVertically { it },
-                            exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.slideOutVertically { it },
+                            enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(150)) +
+                                androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(230, easing = OpticalEnter)) { it / 2 },
+                            exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(150)) +
+                                androidx.compose.animation.slideOutVertically(androidx.compose.animation.core.tween(170, easing = OpticalExit)) { it / 2 },
                         ) {
                             GalleryBottom(
                                 bottom, onStrip = { if (framing) doneOpen = true else showDownloads() },
@@ -910,7 +934,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
                         try {
                             startActivity(Intent(android.provider.Settings.ACTION_INTERNAL_STORAGE_SETTINGS))
                         } catch (e: android.content.ActivityNotFoundException) {
-                            DebugLog.add("impostazioni della memoria non disponibili su questo telefono")
+                            DebugLog.add("此手机无法打开存储设置")
                         }
                     },
                     onCancel = { lowStorage = null },
@@ -935,6 +959,20 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
             )
         }
         AppDialogs(appDialog) { appDialog = null }
+        wifiPrompt?.let { prompt ->
+            FujiDialog(
+                title = getString(R.string.camera_join_title),
+                confirmText = getString(R.string.camera_join_action),
+                dismissText = getString(R.string.cancel),
+                onConfirm = { prompt.answer.complete(true) },
+                onDismiss = { prompt.answer.complete(false) },
+            ) {
+                androidx.compose.material3.Text(
+                    prompt.network + "\n\n" + getString(if (prompt.open) R.string.camera_join_open else R.string.camera_join_info),
+                    color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant, style = type(14, 21)
+                )
+            }
+        }
         val target = deleteTarget
         if (target != null || deleting || deleteError != null) {
             CameraDeleteDialog(
@@ -1008,6 +1046,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
 
     private fun connectClicked() {
         if (useWifi && askBatteryExemption { connectClicked() }) return
+        liveAfterConnect = liveChosen && useWifi && !inCache
         if (useWifi) startBle(TransferService.ACTION_CONNECT_BLE) else connectUsbClicked()
     }
 
@@ -1036,7 +1075,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
                 android.net.Uri.parse("package:$packageName"))
             startActivity(i)
         } catch (e: android.content.ActivityNotFoundException) {
-            DebugLog.add("richiesta di esclusione dall'ottimizzazione batteria non disponibile su questo telefono")
+            DebugLog.add("此手机不支持申请忽略电池优化")
         }
         then()
     }
@@ -1049,6 +1088,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
 
     override fun onChanged() {
         val st = TransferState
+        wifiPrompt = st.wifiPrompt?.takeUnless { it.answer.isDone }
         if (st.busy || st.connected || st.statusIsError) usbDiscovery.reset()
         if (wasConnected && !st.connected && st.connectionLabel == "USB") {
             viewer?.close()
@@ -1068,6 +1108,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
                 android.widget.Toast.makeText(this, getString(R.string.camera_delete_done, deleteDone, deleteTotal), android.widget.Toast.LENGTH_SHORT).show()
             } else deleteError = result
         }
+        if (activeTab == AppTab.Map && st.connected != wasConnected) activeTab = AppTab.Camera
         viewer?.update()
         if (st.connected && !wasConnected) resetGalleryFilters()
 
@@ -1127,7 +1168,8 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
         // which screen
         if (st.busy) dismissedError = null // a new attempt: its error, if any, must be shown
         val downloading = st.busy && st.progressName.isNotEmpty()
-        val connecting = (st.busy || usbDiscovery.pending()) && !st.connected
+        val preparingLive = liveAfterConnect && st.connected && st.listing
+        val connecting = ((st.busy || usbDiscovery.pending()) && !st.connected) || preparingLive
         val failed = !st.connected && !st.busy && st.statusIsError && st.status != dismissedError
         trackSteps(connecting)
         if (failed) cacheBrowse = false // the error screen says why
@@ -1135,14 +1177,26 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
         if (!st.connected) {
             homeWhileLinked = false
             finishingLink = false
-        } else if (showConnecting) {
+        } else if (showConnecting && !liveAfterConnect) {
             finishingLink = true
             window.decorView.postDelayed({ finishingLink = false }, 520L)
         }
+        if (failed || st.connectionLabel == "USB" && st.connected) {
+            liveAfterConnect = false
+            if (st.connected) liveChosen = false
+        }
+        if (liveAfterConnect && st.connected) {
+            homeWhileLinked = !preparingLive
+            if (!st.busy && !st.listing) {
+                liveAfterConnect = false
+                LiveFeed.start?.invoke()
+            }
+        }
         showConnect = homeWhileLinked || (!st.connected && !connecting && !failed && !browsing)
         showConnecting = connecting && !browsing
+        if (showConnecting) activeTab = AppTab.Camera
         showError = failed
-        showGallery = (st.connected && !homeWhileLinked) || browsing
+        showGallery = (st.connected && !homeWhileLinked && !preparingLive) || browsing
         if (!downloading) downloadsHidden = false
         showDownload = downloading && !downloadsHidden
         galleryBottomUi = galleryBottomUi.copy(strip = downloading && downloadsHidden && st.connected)
@@ -1166,6 +1220,10 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
     // Mode selection only changes presentation. Leave the current gallery and service state alone.
     private fun selectTransport(wifi: Boolean) {
         if (wifi == useWifi) return
+        if (!wifi) {
+            liveChosen = false
+            liveAfterConnect = false
+        }
         useWifi = wifi
         connectUi = connectUi.copy(useWifi = wifi)
         if (!wifi) refreshUsbLabel()
@@ -1214,7 +1272,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
             lastWhen = if (lastAt > 0) whenLabel(lastAt) else "",
             lastText = if (lastAt <= 0) "" else (if (lastSaved == 0) getString(R.string.last_none)
             else resources.getQuantityString(R.plurals.last_saved, lastSaved, lastSaved)),
-            cachedCount = if (paired != null && !st.busy) savedListing()?.size ?: 0 else 0,
+            cachedCount = if (!inCache && paired != null && !st.busy) savedListing()?.size ?: 0 else 0,
             manualOpen = manualOpen,
             usbStatus = usbStatus,
         )
@@ -1232,10 +1290,11 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
             usb = usb,
             step = step,
             title = when {
+                liveAfterConnect && st.connected -> getString(R.string.live_starting)
                 usb -> getString(R.string.cg_usb)
                 step == 0 -> getString(R.string.cg_search)
                 step == 1 -> getString(R.string.cg_wifi)
-                step == 2 -> getString(R.string.cg_join)
+                step == 2 -> st.status.ifBlank { getString(R.string.cg_join) }
                 else -> getString(R.string.st_listing)
             },
             icon = when {
@@ -1362,6 +1421,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
         val count = if (cardFilter == 0 && st.listing && st.listTotal > 0) st.listTotal else shownList.size
         val (label, done, total) = when {
             st.listing && st.listTotal > 0 -> Triple(getString(R.string.work_listing), st.listDone, st.listTotal)
+            st.metaScanning && !st.busy && !st.deleting -> Triple(getString(R.string.work_metadata), st.metaDone, st.metaTotal)
             else -> Triple("", 0, 0)
         }
         val transient = !st.statusIsError && !st.statusSteady
@@ -1383,7 +1443,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
 
     private fun rebuildRows() {
         val all = shownList
-        files = all.filter { matches(it) }
+        files = all.filter { matches(it) }.let { if (oldestFirst) it.asReversed() else it }
         val out = ArrayList<GridRow>()
         val st = TransferState
         val skeleton = cardFilter == 0 && st.listing && st.dayGroups.isNotEmpty() && dateRange == null && filter == Filter.ALL
@@ -1392,7 +1452,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
             val shownByDay = files.groupBy { it.captureDate.take(8) }
             val allByDay = all.groupingBy { it.captureDate.take(8) }.eachCount()
             val known = HashSet<String>()
-            for (g in st.dayGroups) {
+            for (g in if (oldestFirst) st.dayGroups.asReversed() else st.dayGroups) {
                 known.add(g.day)
                 val present = shownByDay[g.day].orEmpty()
                 val unread = st.unreadByDay
@@ -1476,6 +1536,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
 
     private fun resetGalleryFilters() {
         filter = Filter.ALL
+        oldestFirst = false
         dateRange = null
         dateLabel = ""
     }
@@ -1503,7 +1564,8 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
             cardFilter = cardFilter,
             dated = dateRange != null,
             dateLabel = dateLabel,
-            chips = Filter.values().map { f -> ChipUi("${names[f]} ${formatCount(counts[f] ?: 0)}", f == filter) },
+            oldest = oldestFirst,
+            chips = Filter.values().map { f -> ChipUi(names.getValue(f), f == filter, formatCount(counts[f] ?: 0)) },
         )
     }
 
@@ -1625,8 +1687,10 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
      * at once next time, also offline; "Originale" fetches the full photo. Videos, and files without a preview,
      * are fetched whole as before.
      */
-    private fun openViewer(info: ObjectInfo) {
-        var items = files
+    private fun openViewer(info: ObjectInfo) = openViewer(info, files)
+
+    private fun openViewer(info: ObjectInfo, source: List<ObjectInfo>) {
+        var items = source
         var index = items.indexOfFirst { it.handle == info.handle }
         if (index < 0) {
             items = listOf(info)
@@ -1842,7 +1906,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
         private fun showItem(start: android.graphics.Bitmap?) {
             paintSelect()
             val i = info
-            DebugLog.detail("visualizzatore: ${i.filename} (${index + 1} di ${items.size})")
+            DebugLog.detail("查看器：${i.filename}（${index + 1}/${items.size}）")
             topUi = topUi.copy(name = i.filename)
             topUi = topUi.copy(note = getString(R.string.n_of_m, index + 1, items.size) + " · " + formatDate(i.captureDate))
             ui.videoVisible = false
@@ -1901,7 +1965,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
                 .filter { Previews.applies(it) && Previews.get(it) == null && Previews.key(it) !in TransferState.previewMissing }
                 .distinctBy { Previews.key(it) }
             if (wanted.isEmpty()) return
-            DebugLog.detail("visualizzatore: chiedo le anteprime di " + wanted.joinToString { it.filename })
+            DebugLog.detail("查看器：请求预览图 " + wanted.joinToString { it.filename })
             startService(Intent(this@MainActivity, TransferService::class.java).setAction(TransferService.ACTION_PREVIEW)
                 .putExtra(TransferService.EXTRA_HANDLES, wanted.map { it.handle }.toLongArray()))
         }
@@ -1917,7 +1981,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
         /** The full file from the camera (the service keeps one in its cache). */
         fun fetchOriginal() {
             if (!TransferState.connected || waitingOriginal) return
-            DebugLog.detail("visualizzatore: chiedo l'originale di ${info.filename}")
+            DebugLog.detail("查看器：请求原图 ${info.filename}")
             waitingOriginal = true
             topUi = topUi.copy(hdLoading = topUi.hd, hd = false)
             say(getString(if (kindOf(info) == Kind.VIDEO) R.string.vw_fetch_video else R.string.vw_fetch_photo), progress = true)
@@ -2073,7 +2137,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
                     format: androidx.media3.common.Format,
                     decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?,
                 ) {
-                    DebugLog.add("video ${info.filename}: ${format.sampleMimeType} codec ${format.codecs} " +
+                    DebugLog.add("视频 ${info.filename}：${format.sampleMimeType} 编码 ${format.codecs} " +
                         "${format.width}×${format.height} ${format.frameRate} fps")
                 }
 
@@ -2083,7 +2147,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
                     initializedTimestampMs: Long,
                     initializationDurationMs: Long,
                 ) {
-                    DebugLog.add("  decoder video: $decoderName")
+                    DebugLog.add("  视频解码器：$decoderName")
                 }
 
                 override fun onAudioDecoderInitialized(
@@ -2092,7 +2156,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
                     initializedTimestampMs: Long,
                     initializationDurationMs: Long,
                 ) {
-                    DebugLog.add("  decoder audio: $decoderName")
+                    DebugLog.add("  音频解码器：$decoderName")
                 }
 
                 override fun onDroppedVideoFrames(
@@ -2100,18 +2164,18 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
                     droppedFrames: Int,
                     elapsedMs: Long,
                 ) {
-                    DebugLog.add("  $droppedFrames fotogrammi saltati in $elapsedMs ms (decodifica troppo lenta)")
+                    DebugLog.add("  ${elapsedMs} ms 内丢弃 $droppedFrames 帧（解码过慢）")
                 }
             })
             p.addListener(object : androidx.media3.common.Player.Listener {
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                    DebugLog.add("  riproduzione fallita: ${error.errorCodeName}: ${error.cause ?: error.message}")
+                    DebugLog.add("  播放失败：${error.errorCodeName}：${error.cause ?: error.message}")
                     val decoderError = error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_FAILED ||
                         error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
                         error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ||
                         error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES
                     if (!ffmpegFirst && decoderError && player === p) {
-                        DebugLog.add("  riprovo con il decoder software (FFmpeg) al posto di quello del telefono")
+                        DebugLog.add("  改用 FFmpeg 软件解码重试")
                         val at = p.currentPosition
                         p.release()
                         player = null
@@ -2261,6 +2325,31 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
         }
     }
 
+    private var pendingWifiAction: String? = null
+    private val wifiPanel = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) {
+        val action = pendingWifiAction
+        pendingWifiAction = null
+        if (action != null && !TransferState.busy && !TransferState.connected) {
+            if (applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)?.isWifiEnabled == true) {
+                if (action == TransferService.ACTION_CONNECT_WIFI) startWifi() else startBle(action)
+            } else android.widget.Toast.makeText(this, R.string.ex_wifi_off, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun wifiReady(action: String): Boolean {
+        if (applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)?.isWifiEnabled == true) return true
+        pendingWifiAction = action
+        try {
+            wifiPanel.launch(Intent(android.provider.Settings.Panel.ACTION_WIFI))
+        } catch (_: android.content.ActivityNotFoundException) {
+            pendingWifiAction = null
+            android.widget.Toast.makeText(this, R.string.ex_wifi_off, android.widget.Toast.LENGTH_LONG).show()
+        }
+        return false
+    }
+
     private fun startBle(action: String) {
         if (!hasBlePermissions()) {
             requestRuntimePermissions()
@@ -2270,16 +2359,11 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
             TransferState.publish()
             return
         }
-        startServiceForeground(action) { it }
+        if (wifiReady(action)) startServiceForeground(action) { it }
     }
 
     private fun hasBlePermissions(): Boolean {
-        val needed = if (Build.VERSION.SDK_INT >= 31) {
-            listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
-        } else {
-            listOf(Manifest.permission.ACCESS_FINE_LOCATION)
-        }
-        return needed.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+        return nearPermissions().all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
     }
 
     private fun confirmForget() {
@@ -2356,7 +2440,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
         resumeStep = 0
         resumePosted = false
         doneOpen = false
-        DebugLog.add("riconnessione per riprendere ${pendingResume.size} file")
+        DebugLog.add("重新连接以续传 ${pendingResume.size} 个文件")
         if (TransferState.connected || TransferState.busy) sendAction(TransferService.ACTION_DISCONNECT)
         onChanged()
     }
@@ -2377,7 +2461,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
                 st.connected -> resumeStep = 2
                 !st.busy && st.statusIsError -> {
                     resumeKeys = null // the error screen says why
-                    DebugLog.add("ripresa annullata: connessione non riuscita")
+                    DebugLog.add("已取消续传：连接失败")
                 }
             }
             2 -> if (st.connected && !st.busy && !st.listing) {
@@ -2411,7 +2495,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
         keepAwakeState = on
         getSharedPreferences("fuji", MODE_PRIVATE).edit().putBoolean("keepAwake", on).apply()
         doneUi = doneUi.copy(keepAwake = on)
-        DebugLog.add(if (on) "schermo acceso durante i download: sì" else "schermo acceso durante i download: no")
+        DebugLog.add(if (on) "下载时保持亮屏：是" else "下载时保持亮屏：否")
         onChanged()
     }
 
@@ -2490,7 +2574,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
             sum += f.size
             fit.add(f)
         }
-        DebugLog.add("spazio insufficiente: servono ${formatSize(need)}, liberi ${formatSize(free)}")
+        DebugLog.add("存储空间不足：需要 ${formatSize(need)}，剩余 ${formatSize(free)}")
         lowStorage = LowStorageInfo(formatSize(need), formatSize(free.coerceAtLeast(0)), fit.size, formatSize(sum), fit.map { it.handle }.toLongArray())
         return true
     }
@@ -2521,7 +2605,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
             try {
                 startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$packageName")))
             } catch (e: android.content.ActivityNotFoundException) {
-                DebugLog.add("impostazioni dell'app non disponibili")
+                DebugLog.add("无法打开应用设置")
             }
             return
         }
@@ -2534,26 +2618,106 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
         permTick++
     }
 
-    private lateinit var languageAtCreation: String
-    private val settingsLauncher = registerForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        appearance = Appearance.read(this)
-        keepAwakeRead = false
-        doneUi = doneUi.copy(keepAwake = keepAwakePref())
-        cacheKey = null
-        cache = null
-        if (result.resultCode == RESULT_OK && !TransferState.connected && !TransferState.busy) {
-            startBle(TransferService.ACTION_PAIR_BLE)
+    @Composable
+    private fun CameraPage() {
+        OrbitHome(
+            ui = connectUi,
+            ssid = ssidText, onSsid = { ssidText = it },
+            pass = passText, onPass = { passText = it },
+            a = ConnectActions(
+                onWifi = { selectTransport(true) },
+                onUsb = { selectTransport(false) },
+                onConnect = { connectClicked() },
+                onRepair = { startBle(TransferService.ACTION_PAIR_BLE) },
+                onForget = { confirmForget() },
+                onManualToggle = { manualOpen = !manualOpen; connectUi = connectUi.copy(manualOpen = manualOpen) },
+                onManualConnect = { startWifi() },
+                onLog = { showLog() },
+                onShareLog = { shareLog() },
+                onSavedGallery = { openSavedGallery() },
+            ),
+            stage = connectingUi, linking = showConnecting || finishingLink,
+            finishing = finishingLink, connected = homeWhileLinked,
+            intro = lensIntro, reveal = !permsOpen,
+            live = liveChosen, chooseMode = ::chooseMode,
+            onReturn = {
+                if (liveChosen) LiveFeed.start?.invoke()
+                else { homeWhileLinked = false; onChanged() }
+            },
+            onDisconnect = { confirmDisconnect() },
+            onCancel = {
+                liveAfterConnect = false
+                if (usbDiscovery.pending() && !usbDiscovery.starting()) {
+                    usbSearch?.cancel()
+                    usbDiscovery.reset()
+                    onChanged()
+                } else sendAction(TransferService.ACTION_DISCONNECT)
+            },
+        )
+    }
+
+    private fun openTab(tab: AppTab) {
+        if (tab == activeTab) return
+        if (tab != AppTab.Camera) liveAfterConnect = false
+        val leavingSettings = activeTab == AppTab.Settings
+        activeTab = tab
+        if (leavingSettings) {
+            keepAwakeRead = false
+            doneUi = doneUi.copy(keepAwake = keepAwakePref())
+            cacheKey = null
+            cache = null
+            onChanged()
         }
-        if (Build.VERSION.SDK_INT < 33 && languageAtCreation != AppLanguage.label(this)) recreate()
-        else onChanged()
+    }
+
+    @Composable
+    private fun PhotoMapPage() {
+        val online = remember { TransferState.connected }
+        var album by remember { mutableStateOf<List<ObjectInfo>>(emptyList(), androidx.compose.runtime.referentialEqualityPolicy()) }
+        val screen = remember {
+            MapScreen(this, { downloadUi.thumbVersion }) { photo, items ->
+                if (activeTab == AppTab.Map && online == TransferState.connected) openViewer(photo, items)
+            }
+        }
+        DisposableEffect(screen) {
+            val listener = object : TransferState.Listener {
+                override fun onChanged() {
+                    val current = TransferState.objects
+                    if (online && TransferState.connected && !TransferState.listing && album !== current) {
+                        album = current
+                        screen.setAlbum(current.filter(Previews::applies))
+                    } else screen.update()
+                }
+            }
+            TransferState.add(listener)
+            onDispose { TransferState.remove(listener) }
+        }
+        screen.Page()
+        LaunchedEffect(screen) {
+            album = if (online) TransferState.objects else withContext(Dispatchers.IO) {
+                PhotoPlaces.lastAlbum(this@MainActivity)
+            }
+            screen.setAlbum(album.filter(Previews::applies))
+            if (!online) {
+                val recovered = withContext(Dispatchers.IO) { PhotoPlaces.fromPreviews(album) }
+                if (!screen.closed && !TransferState.connected && recovered.isNotEmpty()) {
+                    TransferState.meta.putAll(recovered)
+                    TransferState.metaVersion++
+                    screen.update()
+                    withContext(Dispatchers.IO) {
+                        runCatching { MetaStore(this@MainActivity).use { it.put(recovered) } }
+                            .onFailure { DebugLog.detail("写入 GPS 缓存失败：${it.javaClass.simpleName}") }
+                    }
+                }
+            }
+        }
     }
 
     // ------------------------------------------------------------------ saved gallery ("Dalla cache")
 
     /** The listing saved at the last connection to the paired camera, newest first; null = none. */
     private fun savedListing(): List<ObjectInfo>? {
+        if (inCache) return cache
         val p = pairing() ?: return null
         val k = "ble-" + p.address
         if (k != cacheKey) { // read once per camera and connection: not on every state change
@@ -2574,6 +2738,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
 
     private fun leaveCache() {
         cacheBrowse = false
+        resetGalleryFilters()
         selected.clear()
         shownObjects = null
         onChanged()
@@ -2583,7 +2748,8 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
         val st = TransferState
         val connecting = st.busy && !st.connected
         galleryTopUi = galleryTopUi.copy(
-            title = galleryModel(pairing()?.name.orEmpty()),
+            title = if (cacheKey == null) getString(R.string.sky_saved) else galleryModel(pairing()?.name.orEmpty()),
+            cardCount = 1,
             info = getString(R.string.from_cache) + " · " + photosLabel(cache?.size ?: 0),
             cached = true,
             banner = "",
@@ -2613,6 +2779,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
     // ------------------------------------------------------------------ actions
 
     private fun startWifi() {
+        if (!wifiReady(TransferService.ACTION_CONNECT_WIFI)) return
         val name = ssidText.trim()
         getSharedPreferences("fuji", MODE_PRIVATE).edit().putString("ssid", name).apply()
         val password = passText
@@ -2638,7 +2805,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
     private fun connectUsbClicked() {
         if (!beginUsbDiscovery()) return
         val usb = getSystemService(UsbManager::class.java)
-        UsbCamera.log("waiting for Android USB enumeration")
+        UsbCamera.log("等待 Android 枚举 USB 设备")
         usbSearch = lifecycleScope.launch {
             while (usbDiscovery.searching()) {
                 val device = withContext(Dispatchers.IO) { UsbCamera.findDevice(usb) }
@@ -2648,7 +2815,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
                     break
                 }
                 if (usbDiscovery.timeout(android.os.SystemClock.elapsedRealtime())) {
-                    UsbCamera.log("no camera after ${UsbDiscovery.TIMEOUT_MS} ms", error = true)
+                    UsbCamera.log("等待 ${UsbDiscovery.TIMEOUT_MS} ms 后仍未发现相机", error = true)
                     TransferState.statusIsError = true
                     TransferState.status = getString(R.string.usb_not_found)
                     TransferState.errorDetail = TransferState.status
@@ -2664,7 +2831,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
         val usb = getSystemService(UsbManager::class.java)
         val permitted = usb.hasPermission(device)
         if (!usbDiscovery.found(device.deviceName, permitted)) return
-        UsbCamera.log("request device=${UsbCamera.id(device)} permission=$permitted")
+        UsbCamera.log("申请 USB 权限，设备=${UsbCamera.id(device)} 已授权=$permitted")
         if (permitted) {
             startUsb(device)
         } else {
@@ -2703,7 +2870,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
                 resumeStep = 0
                 resumePosted = false
             }
-            DebugLog.add("download dalla galleria salvata: ${keys.size} file, appena la camera è collegata")
+            DebugLog.add("缓存相册：连接相机后下载 ${keys.size} 个文件")
             android.widget.Toast.makeText(
                 this, resources.getQuantityString(R.plurals.queued_for_camera, keys.size, keys.size),
                 android.widget.Toast.LENGTH_LONG,

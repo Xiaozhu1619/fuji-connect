@@ -1,18 +1,19 @@
 package com.fujixfer.app
 
-import androidx.compose.ui.graphics.toArgb
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import org.maplibre.android.maps.MapLibreMapOptions
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import android.app.Dialog
 import android.location.Geocoder
-import android.view.ViewGroup
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -21,8 +22,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.semantics.heading
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -32,9 +37,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -43,7 +46,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -86,6 +88,10 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.fujixfer.core.ObjectInfo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.launch
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraUpdateFactory
@@ -99,53 +105,41 @@ import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/**
- * stringResource(R.string.map_title), as in the design (MapFilter): the photos with a position grouped into zones on an
- * OpenStreetMap map (MapLibre + OpenFreeMap); tap zones to select them (several at once), the places outside
- * the visible area as chips, the photos without a position as a switch, then "Mostra N foto".
- *
- * A Dialog holding one Compose screen; the map itself is a MapView inside AndroidView, the zones are Compose
- * circles drawn over it and moved from the map's camera.
- *
- * @param onApply keys to show (null = remove the place filter), the label for the gallery chip, and for each
- *        key the name of its place (for the day headers).
- */
-class MapScreen(
+/** A timeline of cached shooting days and their map markers, independent of the active camera. */
+internal class MapScreen(
     private val activity: ComponentActivity,
-    private val initial: Set<String>?,
-    private val onApply: (keys: Set<String>?, label: String, places: Map<String, String>) -> Unit,
+    private val thumbVersion: () -> Int,
+    private val onPhoto: (ObjectInfo, List<ObjectInfo>) -> Unit,
 ) {
-    /**
-     * A group of photos drawn as one circle. [splittable]: its photos are far enough apart to become several
-     * circles when zoomed in (a tap zooms); otherwise it is one spot (a tap selects it). [fine]: named by
-     * neighbourhood (the zones on the map), not by town (the chips of the places outside).
-     */
+    private var photos by mutableStateOf<List<ObjectInfo>>(emptyList())
+    private var albumKeys: Set<String> = emptySet()
+    private var history by mutableStateOf(Footprints(emptyMap(), albumKeys))
+    private var areaNames by mutableStateOf<Map<Long, String>>(emptyMap())
+    private var resolving by mutableStateOf(false)
+    private var connected by mutableStateOf(TransferState.connected)
+
+    /** At maximum zoom a marker represents one location or a tight group of photos. */
     private class Zone(
         val keys: List<String>, val lat: Double, val lon: Double,
-        val splittable: Boolean, val fine: Boolean, val isNew: Boolean,
+        val splittable: Boolean, val isNew: Boolean,
     ) {
         val id: String = keys.first() + "#" + keys.size
-        val cell: String = String.format(Locale.ROOT, if (fine) "%.3f,%.3f" else "%.1f,%.1f", lat, lon) + (if (fine) "f" else "c")
+        val cell: String = String.format(Locale.ROOT, "%.3f,%.3f", lat, lon)
     }
 
     /** The selection sheet: open (everything), compact (summary + button) or hidden (just its handle). */
     private enum class SheetState { OPEN, COMPACT, HIDDEN }
 
-    private val d = Dialog(activity, R.style.PreviewDialog)
-    private var mapView: MapView? = null
+    private var mapLifecycle: LifecycleEventObserver? = null
     private var map: MapLibreMap? = null
+    private var styleReady by mutableStateOf(false)
 
     // what the screen shows
     private var zones by mutableStateOf<List<Zone>>(emptyList())
-    private var outside by mutableStateOf<List<Zone>>(emptyList())
     /** Screen position (px, in the map) of each zone, by id: follows the map's camera. */
     private var zonePos by mutableStateOf<Map<String, Offset>>(emptyMap())
     private var selected by mutableStateOf<Set<String>>(emptySet())
-    private var noGps by mutableStateOf(false)
     private var placeNames by mutableStateOf<Map<String, String>>(emptyMap())
-    /** Shown over the map when no photo has a position; empty = hidden. */
-    private var emptyNote by mutableStateOf("")
-
     // the sheet: its height never changes, the three states are only positions
     private var sheetState = SheetState.OPEN
     private var sheetOffset by mutableFloatStateOf(0f)
@@ -158,7 +152,7 @@ class MapScreen(
     private var mapW = 0
     private var mapH = 0
 
-    private var shownVersion = -1
+    private var shownVersion by mutableIntStateOf(-1)
     private var framed = false
     var closed = false
         private set
@@ -167,92 +161,106 @@ class MapScreen(
     private val requested = HashSet<String>()
     private val density = activity.resources.displayMetrics.density
 
-    fun open() {
-        MapLibre.getInstance(activity)
-        val view = androidx.compose.ui.platform.ComposeView(activity)
-        d.setContentView(view)
-        d.composeOwners(activity)
-        d.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        val appearance = Appearance.read(activity)
-        initial?.let { keys ->
-            val withPos = points().map { it.first }.toSet()
-            selected = keys.filter { it in withPos }.toSet()
-            noGps = keys.any { it !in withPos }
+    fun setAlbum(album: List<ObjectInfo>) {
+        photos = album.sortedByDescending { it.captureDate }
+        albumKeys = album.mapTo(HashSet()) { MetaStore.key(it) }
+        shownVersion = -1
+        update()
+    }
+
+    @Composable
+    fun Page() {
+        DisposableEffect(this) {
+            update()
+            onDispose {
+                closed = true
+                geo.shutdownNow()
+            }
         }
-        view.setContent {
-            FujiTheme(appearance) {
-                val surface = androidx.compose.ui.res.colorResource(R.color.md_background)
-                val dark = androidx.compose.foundation.isSystemInDarkTheme()
-                androidx.compose.runtime.SideEffect {
-                    d.window?.let { window ->
-                        window.statusBarColor = surface.toArgb()
-                        androidx.core.view.WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !dark
+        Content()
+    }
+
+    // Keep cached district names usable when the phone is on the camera's Wi-Fi.
+    @Suppress("DEPRECATION")
+    private suspend fun resolveRegions(online: Boolean) {
+        val prefs = activity.getSharedPreferences("footprint-regions", android.content.Context.MODE_PRIVATE)
+        val locale = activity.resources.configuration.locales[0]
+        val prefix = locale.toLanguageTag() + ":"
+        val saved = withContext(Dispatchers.IO) { prefs.all }
+        val attempted = hashSetOf<Long>()
+        val coder = if (online && Geocoder.isPresent()) Geocoder(activity, locale) else null
+        try {
+            snapshotFlow { history }.collect { snapshot ->
+                val cached = snapshot.cells.keys.mapNotNull { id ->
+                    if (id in areaNames) return@mapNotNull null
+                    (saved[prefix + id] as? String)?.let { id to it }
+                }.toMap()
+                if (cached.isNotEmpty()) addRegions(cached)
+                if (coder == null) return@collect
+                for ((id, point) in snapshot.cells) {
+                    if (id in areaNames || !attempted.add(id)) continue
+                    resolving = true
+                    val name = withContext(Dispatchers.IO) {
+                        try {
+                            coder.getFromLocation(point.lat, point.lon, 1)?.firstOrNull()?.let {
+                                Footprints.district(it.locality, it.subAdminArea, it.subLocality, it.adminArea)
+                            }
+                        } catch (_: Exception) { null }
                     }
+                    if (!name.isNullOrBlank()) {
+                        prefs.edit().putString(prefix + id, name).apply()
+                        addRegions(mapOf(id to name))
+                    }
+                    delay(160)
                 }
-                Content()
+                resolving = false
             }
+        } finally {
+            resolving = false
         }
-        d.setOnDismissListener {
-            closed = true
-            geo.shutdownNow()
-            mapView?.let {
-                it.onPause()
-                it.onStop()
-                it.onDestroy()
-            }
-        }
-        d.show()
+    }
+
+    private fun addRegions(names: Map<Long, String>) {
+        areaNames = areaNames + names
     }
 
     /** New positions from the background scan: zones and counts follow. */
     fun update() {
-        if (closed || TransferState.metaVersion == shownVersion) return
+        if (closed) return
+        connected = TransferState.connected
+        if (TransferState.metaVersion == shownVersion) return
         shownVersion = TransferState.metaVersion
+        history = Footprints(TransferState.meta, albumKeys)
+        if (selected.isNotEmpty()) selected = selected.intersect(history.points.map { it.first }.toSet())
         if (!framed) frameAll()
         rebuildZones()
     }
 
-    // ------------------------------------------------------------------ data
-
-    private fun points(): List<Pair<String, Meta>> {
-        val meta = TransferState.meta
-        return TransferState.objects.mapNotNull { o ->
-            val k = MetaStore.key(o.filename, o.captureDate)
-            meta[k]?.takeIf { it.hasPosition }?.let { k to it }
-        }
-    }
-
-    private fun noGpsKeys(): Set<String> {
-        val meta = TransferState.meta
-        return TransferState.objects.map { MetaStore.key(it.filename, it.captureDate) }
-            .filter { meta[it]?.hasPosition != true }.toSet()
+    private fun overview() {
+        val fromDetails = selected.isNotEmpty()
+        selected = emptySet()
+        snapTo(SheetState.OPEN, animated = false)
+        if (fromDetails) framed = false else frameAll()
+        rebuildZones()
     }
 
     private fun nameOf(z: Zone): String = placeNames[z.cell] ?: ""
 
     // ------------------------------------------------------------------ zones
 
-    /**
-     * Groups the photos on screen into zones about 56 dp apart (closer ones merge), like the design's circles;
-     * the ones off screen into places of about 10 km for the stringResource(R.string.map_outside) chips.
-     */
+    /** Cluster the visible points in screen space, independent of the zoom level. */
     private fun rebuildZones() {
+        val pts = history.points
         val m = map ?: return
-        val pts = points()
-        emptyNote = if (pts.isNotEmpty()) "" else if (TransferState.metaScanning) {
-            activity.getString(R.string.map_reading, TransferState.metaDone, TransferState.metaTotal)
-        } else {
-            activity.getString(R.string.map_no_gps)
-        }
+        if (mapW == 0 || mapH == 0 || closed) return
         // "on screen" = in the part of the map the sheet leaves visible
         val visibleBottom = (mapH - covered()).toFloat()
         val radius = 56 * density
         val inside = ArrayList<Pair<String, Meta>>()
-        val out = HashMap<String, MutableList<Pair<String, Meta>>>()
         for (p in pts) {
             val sp = m.projection.toScreenLocation(LatLng(p.second.lat, p.second.lon))
             if (sp.x >= 0 && sp.x <= mapW && sp.y >= 0 && sp.y <= visibleBottom) inside.add(p)
-            else out.getOrPut(String.format(Locale.ROOT, "%.1f,%.1f", p.second.lat, p.second.lon)) { ArrayList() }.add(p)
+
         }
         // greedy screen-space grouping
         class Acc(var x: Float, var y: Float) {
@@ -282,18 +290,11 @@ class MapScreen(
             val keys = a.members.map { it.first }
             Zone(
                 keys, a.members.map { it.second.lat }.average(), a.members.map { it.second.lon }.average(),
-                splittable = spread >= radius * 0.75, fine = true, isNew = keys.toSet() !in before,
-            )
-        }
-        val newOutside = out.values.sortedByDescending { it.size }.take(8).map { g ->
-            Zone(
-                g.map { it.first }, g.map { it.second.lat }.average(), g.map { it.second.lon }.average(),
-                splittable = false, fine = false, isNew = false,
+                splittable = spread >= radius * 0.75, isNew = keys.toSet() !in before,
             )
         }
         zones = newZones
-        outside = newOutside
-        for (z in newZones + newOutside) requestName(z)
+        for (z in newZones) requestName(z)
         placeZones()
     }
 
@@ -306,65 +307,38 @@ class MapScreen(
         }
     }
 
-    /**
-     * Tap on a circle. A group that splits: the map zooms onto its photos (Google Maps style), the circles that
-     * appear can be tapped again. A single spot (or a group that cannot split any more): select / deselect it.
-     */
     private fun tapZone(z: Zone) {
-        val m = map ?: return
-        if (!z.splittable || m.cameraPosition.zoom >= MAX_ZOOM - 0.1) {
-            toggle(z.keys)
-            return
-        }
-        val meta = TransferState.meta
-        val ll = z.keys.mapNotNull { meta[it]?.takeIf { x -> x.hasPosition } }.map { LatLng(it.lat, it.lon) }
-        if (ll.size < 2) {
-            toggle(z.keys)
-            return
-        }
-        val b = LatLngBounds.Builder()
-        ll.forEach { b.include(it) }
-        val pad = (88 * density).toInt()
-        val top = pad + (56 * density).toInt() // below the search bar
-        m.animateCamera(CameraUpdateFactory.newLatLngBounds(b.build(), pad, top, pad, pad + covered()), 450)
+        selected = z.keys.toSet()
+        sheetJob?.cancel()
+        sheetOffset = 0f
+        focusSelected()
     }
 
-    private fun toggle(keys: List<String>) {
-        selected = if (selected.containsAll(keys)) selected - keys.toSet() else selected + keys
+    private fun focusSelected(keys: Set<String> = selected) {
+        val m = map ?: return
+        val pts = history.points.filter { it.first in keys }
+        if (pts.isEmpty() || mapH <= 0 || mapW <= 0) return
+        val bounds = LatLngBounds.Builder()
+        for ((_, p) in pts) {
+            // Non-degenerate bounds also centre a single GPS fix above the details sheet.
+            bounds.include(LatLng((p.lat - .00055).coerceAtLeast(-85.0), (p.lon - .00055).coerceAtLeast(-180.0)))
+            bounds.include(LatLng((p.lat + .00055).coerceAtMost(85.0), (p.lon + .00055).coerceAtMost(180.0)))
+        }
+        val bottom = minOf(mapH * 4 / 5, maxOf((mapH + 56 * density).toInt() / 2, covered()))
+        val margin = minOf((36 * density).toInt(), mapW / 5, (mapH - bottom) / 5)
+        val top = minOf((78 * density).toInt(), (mapH - bottom) / 3)
+        m.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds.build(), margin, top, margin, bottom + margin), 440)
     }
 
     /** Names of the zones and places fully selected, map first. */
     private fun pickedNames(): List<String> =
-        (zones + outside).filter { it.keys.isNotEmpty() && selected.containsAll(it.keys) }
+        zones.filter { it.keys.isNotEmpty() && selected.containsAll(it.keys) }
             .map { nameOf(it).ifEmpty { activity.getString(R.string.map_zone) } }.distinct()
-
-    private fun apply() {
-        if (selected.isEmpty() && !noGps) {
-            d.dismiss()
-            onApply(null, "", emptyMap())
-            return
-        }
-        val keys = HashSet(selected)
-        if (noGps) keys.addAll(noGpsKeys())
-        val places = HashMap<String, String>()
-        for (z in zones + outside) {
-            val name = nameOf(z)
-            if (name.isNotEmpty()) for (k in z.keys) if (k in selected) places[k] = name
-        }
-        val picked = pickedNames()
-        val label = when {
-            picked.isEmpty() -> activity.getString(R.string.map_place_n, keys.size)
-            picked.size <= 2 -> picked.joinToString(", ")
-            else -> picked.take(2).joinToString(", ") + " +${picked.size - 2}"
-        }
-        d.dismiss()
-        onApply(keys, label, places)
-    }
 
     // ------------------------------------------------------------------ places
 
     /**
-     * Place name for a zone from Android's geocoder (neighbourhood on the map, town for the far ones), fetched in
+     * Place name for a zone from Android's geocoder (neighbourhood or town), fetched in
      * the background and cached; empty until known. The phone reaches the internet over mobile data even while
      * it is on the camera's Wi-Fi.
      */
@@ -375,8 +349,9 @@ class MapScreen(
             geo.execute {
                 val name = try {
                     @Suppress("DEPRECATION")
-                    val a = Geocoder(activity, Locale.getDefault()).getFromLocation(z.lat, z.lon, 1)?.firstOrNull()
-                    if (z.fine) a?.subLocality ?: a?.locality ?: a?.subAdminArea else a?.locality ?: a?.subAdminArea ?: a?.adminArea
+                    val a = Geocoder(activity, Locale.getDefault()).getFromLocation(
+                        kotlin.math.round(z.lat * 100) / 100, kotlin.math.round(z.lon * 100) / 100, 1)?.firstOrNull()
+                    a?.subLocality ?: a?.locality ?: a?.subAdminArea ?: a?.adminArea
                 } catch (e: Exception) {
                     null
                 }
@@ -418,8 +393,8 @@ class MapScreen(
     /** All photos with a position on screen. */
     private fun frameAll() {
         val m = map ?: return
-        val pts = points()
-        if (pts.isEmpty()) return
+        val pts = history.points
+        if (pts.isEmpty() || mapW <= 0 || mapH <= 0) return
         framed = true
         val first = pts[0].second
         if (pts.all { it.second.lat == first.lat && it.second.lon == first.lon }) {
@@ -428,7 +403,8 @@ class MapScreen(
         }
         val b = LatLngBounds.Builder()
         for ((_, meta) in pts) b.include(LatLng(meta.lat, meta.lon))
-        val pad = (72 * density).toInt()
+        val pad = minOf((72 * density).toInt(), mapW / 4, (mapH - covered()) / 4)
+        if (pad <= 0) return
         m.animateCamera(CameraUpdateFactory.newLatLngBounds(b.build(), pad, pad, pad, pad + covered()))
     }
 
@@ -469,19 +445,33 @@ class MapScreen(
     @Composable
     private fun Content() {
         val c = MaterialTheme.colorScheme
-        Box(Modifier.fillMaxSize().background(c.background).systemBarsPadding()) {
+        Box(Modifier.fillMaxSize().background(c.background)) {
             // map area: from under the top bar to the bottom; the sheet lies over it
             Box(
                 Modifier.fillMaxSize().padding(top = 56.dp).onSizeChanged {
                     mapW = it.width
                     mapH = it.height
+                    if (!framed) frameAll()
+                    rebuildZones()
                 },
             ) {
-                AndroidView(modifier = Modifier.fillMaxSize(), factory = { ctx -> createMapView(ctx) })
+                val dark = androidx.compose.foundation.isSystemInDarkTheme()
+                val mapAlpha by animateFloatAsState(if (styleReady) 1f else 0f, tween(200), label = "basemap")
+                AndroidView(modifier = Modifier.fillMaxSize().graphicsLayer { alpha = mapAlpha },
+                    factory = { createMapView(it, dark, c.background.toArgb()) }, onRelease = { mv ->
+                    val lifecycle = activity.lifecycle
+                    mapLifecycle?.let(lifecycle::removeObserver)
+                    mapLifecycle = null
+                    map = null
+                    if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) mv.onPause()
+                    if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) mv.onStop()
+                    mv.onDestroy()
+                })
                 // without internet (on the camera's Wi-Fi, no mobile data) the tiles cannot load: a plain grid and a
                 // note instead of an empty map; zones and photos come from the app's own data and still work
                 val ctx = androidx.compose.ui.platform.LocalContext.current
-                var online by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(true) }
+                var online by remember { mutableStateOf(hasInternet(ctx)) }
+                LaunchedEffect(online) { resolveRegions(online) }
                 androidx.compose.runtime.LaunchedEffect(Unit) {
                     while (true) {
                         online = hasInternet(ctx)
@@ -516,15 +506,6 @@ class MapScreen(
                         )
                     }
                 }
-                if (emptyNote.isNotEmpty()) {
-                    Text(
-                        emptyNote,
-                        Modifier.align(Alignment.Center).padding(horizontal = 32.dp).offset { IntOffset(0, -covered() / 2) }
-                            .clip(RoundedCornerShape(8.dp)).border(1.dp, c.outlineVariant, RoundedCornerShape(8.dp))
-                            .background(c.surfaceContainer).padding(14.dp),
-                        color = c.onSurface, textAlign = TextAlign.Center, style = type(13, 20),
-                    )
-                }
                 // the attribution stays above the sheet
                 Text(
                     "© OpenStreetMap contributors · OpenFreeMap",
@@ -536,43 +517,67 @@ class MapScreen(
             }
             // top app bar
             Row(
-                Modifier.fillMaxWidth().height(56.dp).background(c.background).padding(start = 6.dp, end = 10.dp).align(Alignment.TopCenter),
+                Modifier.fillMaxWidth().height(56.dp).background(c.background).padding(start = 18.dp, end = 10.dp).align(Alignment.TopCenter),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                GlassIconButton(onClick = { d.dismiss() }) {
-                    Icon(painterResource(R.drawable.ic_close), contentDescription = stringResource(R.string.close), Modifier.size(21.dp), tint = c.onSurface)
-                }
                 Text(stringResource(R.string.map_title), Modifier.weight(1f).padding(start = 2.dp), color = c.onSurface, style = type(20, 28, medium = true))
-                FujiButton(stringResource(R.string.reset), {
-                    selected = emptySet()
-                    noGps = false
-                }, kind = ButtonKind.Text, height = 38.dp, compact = true)
+                if (selected.isNotEmpty()) {
+                    FujiButton(stringResource(R.string.map_overview), { overview() },
+                        kind = ButtonKind.Text, height = 38.dp, compact = true)
+                }
             }
-            SheetLayer(Modifier.align(Alignment.BottomCenter))
+            if (selected.isEmpty()) SheetLayer(Modifier.align(Alignment.BottomCenter))
+            else {
+                val details = remember(photos, selected) { photos.filter { MetaStore.key(it) in selected } }
+                val title = pickedNames().firstOrNull() ?: history.points.firstOrNull { it.first in selected }
+                    ?.let { areaNames[Footprints.cell(it.second)] } ?: stringResource(R.string.map_zones_picked)
+                key(selected) {
+                    PlacePhotos(Modifier.align(Alignment.BottomCenter).onSizeChanged { sheetH = it.height },
+                        title, selected.size, details, thumbVersion, ::overview) { item ->
+                        focusSelected(setOf(MetaStore.key(item)))
+                        onPhoto(item, details)
+                    }
+                }
+            }
         }
     }
 
-    private fun createMapView(ctx: android.content.Context): MapView {
-        val mv = MapView(ctx)
-        mapView = mv
+    private fun createMapView(ctx: android.content.Context, dark: Boolean, background: Int): MapView {
+        MapLibre.getInstance(ctx)
+        // TextureView follows Compose translation and clipping during horizontal tab transitions.
+        val mv = MapView(ctx, MapLibreMapOptions.createFromAttributes(ctx).textureMode(true).foregroundLoadColor(background))
         mv.onCreate(null)
         mv.getMapAsync { m ->
+            if (closed) return@getMapAsync
             map = m
+            frameAll()
+            rebuildZones()
             m.uiSettings.isRotateGesturesEnabled = false
             m.uiSettings.isTiltGesturesEnabled = false
             m.uiSettings.isLogoEnabled = false
             m.uiSettings.isAttributionEnabled = false // the design's own "© OpenStreetMap" label is shown
             m.setMaxZoomPreference(MAX_ZOOM)
             m.setStyle(Style.Builder().fromUri(STYLE)) { style ->
-                MapLook.apply(activity, style) // Google Maps colours on the OpenStreetMap data
+                if (closed) return@setStyle
+                MapLook.apply(dark, style)
+                styleReady = true
                 frameAll()
                 rebuildZones()
             }
             m.addOnCameraMoveListener { placeZones() }
             m.addOnCameraIdleListener { rebuildZones() }
         }
-        mv.onStart()
-        mv.onResume()
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> mv.onStart()
+                Lifecycle.Event.ON_RESUME -> mv.onResume()
+                Lifecycle.Event.ON_PAUSE -> mv.onPause()
+                Lifecycle.Event.ON_STOP -> mv.onStop()
+                else -> Unit
+            }
+        }
+        mapLifecycle = observer
+        activity.lifecycle.addObserver(observer)
         return mv
     }
 
@@ -593,28 +598,25 @@ class MapScreen(
         val all = selected.containsAll(z.keys)
         val some = !all && z.keys.any { it in selected }
         // the circles that appear after a zoom pop in, the ones already there stay still
-        val pop = remember { Animatable(if (z.isNew) 0.4f else 1f) }
+        val pop = remember { Animatable(if (z.isNew) 0f else 1f) }
         LaunchedEffect(Unit) {
-            if (z.isNew) pop.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMedium))
+            if (z.isNew) pop.animateTo(1f, tween(200, easing = OpticalEnter))
         }
         val fill = if (all) c.onSurface else c.surface
         val stroke = if (some) c.error else c.onSurface
         val text = if (all) c.surface else c.onSurface
-        val state = stringResource(
-            when {
-                all -> R.string.map_cd_selected
-                some -> R.string.map_cd_partly
-                z.splittable -> R.string.map_cd_split
-                else -> R.string.map_cd_pick
-            },
-        )
+        val state = stringResource(R.string.map_cd_pick)
         val description = nameOf(z).ifEmpty { stringResource(R.string.map_zone) } + ", " + pluralStringResource(R.plurals.n_photos, n, n) + ", " + state
         Box(
             Modifier.offset {
                 val p = zonePos[z.id]
                 if (p == null) IntOffset(-100000, -100000)
                 else IntOffset((p.x - 56.dp.toPx()).roundToInt(), (p.y - 56.dp.toPx()).roundToInt())
-            }.size(112.dp),
+            }.size(112.dp).graphicsLayer {
+                scaleX = .8f + .2f * pop.value
+                scaleY = scaleX
+                alpha = pop.value
+            },
             contentAlignment = Alignment.Center,
         ) {
             // selected: a restrained Fuji-red halo around the ink circle
@@ -624,16 +626,12 @@ class MapScreen(
                 Box(Modifier.size(size + 9.dp).background(c.surface.copy(alpha = 0.8f), CircleShape).border(1.dp, c.onSurface, CircleShape))
             }
             Box(
-                Modifier.size(size).graphicsLayer {
-                    scaleX = pop.value
-                    scaleY = pop.value
-                    alpha = ((pop.value - 0.4f) / 0.6f).coerceIn(0f, 1f)
-                }.background(fill, CircleShape).border(1.5.dp, stroke, CircleShape).clip(CircleShape)
+                Modifier.size(size).background(fill, CircleShape).border(1.5.dp, stroke, CircleShape).clip(CircleShape)
                     .combinedClickable(
                         onClick = { tapZone(z) },
                         onLongClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            toggle(z.keys)
+                            tapZone(z)
                         },
                     ).semantics { contentDescription = description },
                 contentAlignment = Alignment.Center,
@@ -697,8 +695,7 @@ class MapScreen(
             modifier.padding(top = 168.dp, end = 16.dp).size(42.dp).clip(shape).background(c.surfaceContainer)
                 .border(1.dp, c.outlineVariant, shape)
                 .clickable(role = Role.Button) {
-                    framed = false
-                    frameAll()
+                    overview()
                 },
             contentAlignment = Alignment.Center,
         ) {
@@ -715,28 +712,26 @@ class MapScreen(
         val c = MaterialTheme.colorScheme
         val scope = rememberCoroutineScope()
         SideEffect { sheetScope = scope }
-        // the content changed size (names, chips): stay in the same state at the new measures
+        // Re-cluster when the timeline or the place details change the visible bounds.
         LaunchedEffect(sheetH, bodyH) {
-            if (!sheetDragging && sheetJob?.isActive != true) sheetOffset = offsetFor(sheetState)
+            if (bodyH == 0) snapTo(SheetState.OPEN, animated = false)
+            else if (!sheetDragging) snapTo(sheetState, animated = false)
+            if (!framed && sheetH > 0) frameAll()
+            rebuildZones()
         }
 
-        val picked = pickedNames()
-        val noGpsCount = remember(zones, selected) { noGpsKeys().size }
-        val count = selected.size + (if (noGps) noGpsCount else 0)
-        val headline = when {
-            picked.isEmpty() && selected.isEmpty() -> stringResource(R.string.map_tap_circle)
-            picked.isEmpty() -> stringResource(R.string.map_zones_picked)
-            picked.size <= 2 -> picked.joinToString(", ")
-            else -> stringResource(R.string.map_and_others, picked.take(2).joinToString(", "), picked.size - 2)
-        }
+        val areas = remember(history, areaNames) { history.areas(areaNames) }
+        val days = history.days
+        val headline = stringResource(R.string.map_summary, days.size, history.points.size)
         val subline = when {
-            selected.isEmpty() && !noGps -> stringResource(R.string.map_hold_circle)
-            else -> pluralStringResource(R.plurals.n_photos, count, count) +
-                (if (picked.size > 1) stringResource(R.string.map_in_zones, picked.size) else "") +
-                (if (noGps) stringResource(R.string.map_with_no_gps) else "")
+            connected && !history.hasAlbumLocation && !TransferState.metaScanning -> stringResource(R.string.map_camera_empty)
+            !history.hasAlbumLocation && TransferState.metaScanning -> stringResource(R.string.map_reading, TransferState.metaDone, TransferState.metaTotal)
+            history.points.isEmpty() -> stringResource(R.string.map_no_gps)
+            resolving -> stringResource(R.string.map_resolving)
+            days.isEmpty() -> stringResource(R.string.map_unknown_date)
+            else -> stringResource(R.string.map_recent)
         }
         val sheetCd = stringResource(R.string.map_cd_sheet)
-        val goText = if (selected.isEmpty() && !noGps) stringResource(R.string.show_all_photos) else pluralStringResource(R.plurals.show_n_photos, count, count)
 
         // what goes out of sight fades with the sheet, so every position in between looks right
         fun hiddenFraction(): Float {
@@ -748,7 +743,6 @@ class MapScreen(
             val compact = offsetFor(SheetState.COMPACT)
             return if (compact <= 0f) 1f else (1f - sheetOffset / compact).coerceIn(0f, 1f)
         }
-        val goEnabled by remember { derivedStateOf { hiddenFraction() < 0.5f } }
         val shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
 
         Box(
@@ -757,7 +751,7 @@ class MapScreen(
                     val down = awaitFirstDown()
                     val y0 = down.position.y
                     // only the top part (handle and summary) drags
-                    if (y0 < sheetOffset || y0 > sheetOffset + headerH) return@awaitEachGesture
+                    if (bodyH == 0 || y0 < sheetOffset || y0 > sheetOffset + headerH) return@awaitEachGesture
                     sheetJob?.cancel()
                     val startOffset = sheetOffset
                     val tracker = VelocityTracker()
@@ -774,9 +768,8 @@ class MapScreen(
                         }
                         if (dragging) {
                             ch.consume()
-                            // follows the finger; past fully open, only a little give
-                            val y = (startOffset + dy).coerceAtMost(offsetFor(SheetState.HIDDEN))
-                            sheetOffset = if (y < 0f) y * 0.2f else y
+                            sheetOffset = if (bodyH == 0) 0f else
+                                (startOffset + dy).coerceIn(0f, offsetFor(SheetState.HIDDEN))
                         }
                         if (!ch.pressed) {
                             if (!dragging) {
@@ -808,15 +801,15 @@ class MapScreen(
             },
         ) {
             Column(
-                Modifier.fillMaxWidth().offset { IntOffset(0, sheetOffset.roundToInt()) }
+                Modifier.fillMaxWidth().offset { IntOffset(0, if (bodyH == 0) 0 else sheetOffset.coerceAtLeast(0f).roundToInt()) }
                     .background(c.surfaceContainer, shape).padding(start = 18.dp, end = 18.dp, bottom = 22.dp),
             ) {
                 // header: handle, headline, summary
                 Column(
                     Modifier.fillMaxWidth().onSizeChanged { headerH = it.height }.padding(top = 12.dp, bottom = 2.dp)
-                        .semantics { contentDescription = sheetCd },
+                        .semantics { if (bodyH > 0) contentDescription = sheetCd },
                 ) {
-                    Box(Modifier.align(Alignment.CenterHorizontally).size(width = 32.dp, height = 4.dp).background(c.outline, RoundedCornerShape(2.dp)))
+                    if (bodyH > 0) Box(Modifier.align(Alignment.CenterHorizontally).size(width = 32.dp, height = 4.dp).background(c.outline, RoundedCornerShape(2.dp)))
                     Text(
                         headline,
                         Modifier.fillMaxWidth().padding(start = 2.dp, top = 12.dp, end = 2.dp).graphicsLayer { alpha = 1f - hiddenFraction() },
@@ -825,55 +818,47 @@ class MapScreen(
                     Text(
                         subline,
                         Modifier.fillMaxWidth().padding(start = 2.dp, top = 2.dp, end = 2.dp).graphicsLayer { alpha = 1f - hiddenFraction() },
-                        color = c.onSurfaceVariant, style = type(12, 18), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        color = c.onSurfaceVariant, style = type(13, 20), maxLines = 3, overflow = TextOverflow.Ellipsis,
                     )
                 }
-                FujiButton(
-                    goText, { apply() },
-                    Modifier.padding(top = 16.dp).fillMaxWidth().graphicsLayer { alpha = 1f - hiddenFraction() },
-                    kind = ButtonKind.Filled, enabled = goEnabled,
-                )
-                // details
                 Column(Modifier.onSizeChanged { bodyH = it.height }.graphicsLayer { alpha = bodyAlpha() }) {
-                    Text(
-                        stringResource(R.string.map_outside), Modifier.padding(start = 8.dp, top = 14.dp, end = 8.dp),
-                        color = c.onSurfaceVariant, style = type(12, 16, medium = true),
-                    )
-                    Row(
-                        Modifier.padding(top = 8.dp).fillMaxWidth().height(32.dp).horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (outside.isEmpty()) {
-                            Text(
-                                if (zones.isEmpty()) stringResource(R.string.map_no_place) else stringResource(R.string.map_all_above),
-                                Modifier.padding(start = 8.dp), color = c.onSurfaceVariant, style = type(14, 20), maxLines = 1,
-                            )
-                        } else {
-                            for (z in outside) {
-                                val on = selected.containsAll(z.keys)
-                                FilterChip(
-                                    "${nameOf(z).ifEmpty { stringResource(R.string.map_other_place) }} ${z.keys.size}", on,
-                                    if (on) R.drawable.ic_check else null, null, onClick = { toggle(z.keys) },
-                                )
+                    if (areas.isNotEmpty()) {
+                        LazyColumn(Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(max = 216.dp)) {
+                            areas.forEach { area ->
+                                item(key = "region:${area.name}") {
+                                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp).semantics { heading() },
+                                        verticalAlignment = Alignment.CenterVertically) {
+                                        Text(area.name.ifEmpty { stringResource(R.string.map_unknown_region) },
+                                            Modifier.weight(1f), color = c.onSurface, style = type(16, 23, medium = true))
+                                        Text(pluralStringResource(R.plurals.n_photos, area.count, area.count),
+                                            color = c.onSurfaceVariant, style = type(13, 20))
+                                    }
+                                }
+                                item(key = "days:${area.name}") {
+                                    LazyRow(Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        val dates = area.days.keys.toList() + if (area.undated > 0) listOf("") else emptyList()
+                                        items(dates, key = { it }) { date ->
+                                            val n = area.days[date] ?: area.undated
+                                            Column(Modifier.background(c.surfaceContainerHighest, RoundedCornerShape(12.dp))
+                                                .padding(horizontal = 16.dp, vertical = 10.dp)) {
+                                                Text(if (date.isEmpty()) stringResource(R.string.map_unknown_date) else displayDay(date),
+                                                    color = c.onSurface, style = type(15, 22, medium = true))
+                                                Text(pluralStringResource(R.plurals.n_photos, n, n),
+                                                    color = c.onSurfaceVariant, style = type(12, 18))
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
-                    }
-                    Row(
-                        Modifier.padding(top = 14.dp).fillMaxWidth()
-                            .clickable(role = Role.Switch) { noGps = !noGps }.padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(stringResource(R.string.map_include_no_gps), color = c.onSurface, style = type(16, 24))
-                            Text(pluralStringResource(R.plurals.map_no_geotag, noGpsCount, noGpsCount), color = c.onSurfaceVariant, style = type(14, 20))
-                        }
-                        GlassSwitch(checked = noGps, onCheckedChange = { noGps = it }, modifier = Modifier.padding(start = 16.dp))
                     }
                 }
             }
         }
     }
+
+    private fun displayDay(date: String) = "${date.take(4)}.${date.substring(4, 6)}.${date.takeLast(2)}"
 
     companion object {
         /** OpenFreeMap: OpenStreetMap data, free, no key. */

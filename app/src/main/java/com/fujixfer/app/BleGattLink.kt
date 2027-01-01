@@ -50,13 +50,13 @@ class BleGattLink(private val context: Context, private val device: BluetoothDev
 
     private val callback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
-            DebugLog.add("BLE stato collegamento: status=$status newState=$newState")
+            DebugLog.add("BLE 连接状态：status=$status newState=$newState")
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 isConnected = true
                 connected.complete(Unit)
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 isConnected = false
-                val e = IOException("Bluetooth disconnesso dalla camera (codice $status)")
+                val e = IOException("相机蓝牙连接已断开（代码 $status）")
                 connected.completeExceptionally(e)
                 discovered.completeExceptionally(e)
                 mtu.complete(0)
@@ -66,7 +66,7 @@ class BleGattLink(private val context: Context, private val device: BluetoothDev
 
         override fun onMtuChanged(g: BluetoothGatt, value: Int, status: Int) {
             DebugLog.add("BLE MTU=$value status=$status")
-            mtu.complete(value)
+            mtu.complete(if (status == BluetoothGatt.GATT_SUCCESS) value else 23)
         }
 
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
@@ -110,7 +110,7 @@ class BleGattLink(private val context: Context, private val device: BluetoothDev
     @Volatile var onNotify: ((String, ByteArray) -> Unit)? = null
 
     private fun deliver(uuid: UUID, value: ByteArray) {
-        DebugLog.add("BLE notifica ${DebugLog.short(uuid.toString())} = ${DebugLog.hex(value)}")
+        DebugLog.add("BLE 通知 ${DebugLog.short(uuid.toString())} = ${DebugLog.hex(value)}")
         queueFor(key(uuid)).offer(value.clone())
         onNotify?.invoke(key(uuid), value)
     }
@@ -120,30 +120,40 @@ class BleGattLink(private val context: Context, private val device: BluetoothDev
     private fun key(uuid: UUID) = uuid.toString().uppercase(Locale.ROOT)
 
     /** Connects, raises the MTU like XApp (185) where Android does not do it on its own, and discovers the services. */
-    fun connect(timeoutMs: Long = 15_000) {
-        DebugLog.add("BLE connessione a ${device.name} ${device.address} (bond=${device.bondState}, tipo=${device.type})")
+    fun connect(timeoutMs: Long = 15_000, minimumMtu: Int = 0) {
+        DebugLog.add("BLE 正在连接 ${device.name} ${device.address}（绑定状态=${device.bondState}，类型=${device.type}）")
         val g = device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)
-            ?: throw IOException("Impossibile aprire la connessione Bluetooth")
+            ?: throw IOException("无法打开蓝牙连接")
         gatt = g
-        await(connected, timeoutMs, "Camera non raggiungibile via Bluetooth")
+        await(connected, timeoutMs, "蓝牙无法连接到相机")
         // XApp's order: MTU, then services, no connection priority. The MTU answer came ~4.5 s after the link on
         // every X-M5 connection, with CONNECTION_PRIORITY_HIGH (4 to 13 Nov) and without it (13 Nov, 20:50). From
         // Android 14 the system exchanges the MTU by itself right after the link (517 asked, 255 here) and ignores
         // the value an app asks: on those phones the request is skipped and discovery starts at once.
         val t0 = System.currentTimeMillis()
-        if (Build.VERSION.SDK_INT < 34 && g.requestMtu(FujiBle.MTU)) {
+        // The position report needs 23 bytes plus the ATT header, even on a fresh Android 14 link.
+        if ((minimumMtu > 23 || Build.VERSION.SDK_INT < 34) && g.requestMtu(FujiBle.MTU)) {
             try {
                 mtu.get(5, TimeUnit.SECONDS)
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw IOException("蓝牙协商已取消", e)
             } catch (e: Exception) {
                 // keep the default MTU
             }
         }
-        if (!g.discoverServices()) throw IOException("Ricerca dei servizi Bluetooth non avviata")
-        val status = await(discovered, 15_000, "La camera non ha elencato i servizi Bluetooth")
-        DebugLog.add("BLE MTU e servizi in ${System.currentTimeMillis() - t0} ms dal collegamento")
-        if (status != BluetoothGatt.GATT_SUCCESS) throw GattLink.GattException("Servizi Bluetooth", status)
+        if (minimumMtu > 23) {
+            // A shared Android GATT may already have negotiated its MTU without a callback for this client.
+            val negotiated = mtu.getNow(0)
+            DebugLog.detail("位置同步 MTU：$negotiated，最小值 $minimumMtu")
+            if (negotiated in 1 until minimumMtu) throw IOException("蓝牙 MTU 不足，无法发送位置")
+        }
+        if (!g.discoverServices()) throw IOException("蓝牙服务搜索未启动")
+        val status = await(discovered, 15_000, "相机未返回蓝牙服务列表")
+        DebugLog.add("BLE 连接后 MTU 协商和服务发现耗时 ${System.currentTimeMillis() - t0} ms")
+        if (status != BluetoothGatt.GATT_SUCCESS) throw GattLink.GattException("蓝牙服务", status)
         for (s in g.services) {
-            DebugLog.add("BLE servizio ${key(s.uuid)}: " + s.characteristics.joinToString(" ") {
+            DebugLog.add("BLE 服务 ${key(s.uuid)}：" + s.characteristics.joinToString(" ") {
                 DebugLog.short(it.uuid.toString()) + "/" + it.properties.toString(16)
             })
             for (c in s.characteristics) chars.putIfAbsent(key(c.uuid), c)
@@ -159,7 +169,7 @@ class BleGattLink(private val context: Context, private val device: BluetoothDev
             throw (e.cause as? IOException) ?: IOException(e.cause?.message ?: timeoutMessage)
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
-            throw IOException("Interrotto")
+            throw IOException("已中断")
         }
     }
 
@@ -175,12 +185,12 @@ class BleGattLink(private val context: Context, private val device: BluetoothDev
     }
 
     private fun characteristic(service: String, uuid: String): BluetoothGattCharacteristic =
-        find(service, uuid) ?: throw IOException("Caratteristica Bluetooth assente: ${DebugLog.short(uuid)}")
+        find(service, uuid) ?: throw IOException("缺少蓝牙特征：${DebugLog.short(uuid)}")
 
     /** Runs one GATT request and waits for its callback; retries a few times if the stack is busy. */
     private fun gattOp(what: String, start: (BluetoothGatt) -> Boolean): ByteArray? {
-        val g = gatt ?: throw IOException("Bluetooth non connesso")
-        if (!isConnected) throw IOException("Bluetooth disconnesso dalla camera")
+        val g = gatt ?: throw IOException("蓝牙未连接")
+        if (!isConnected) throw IOException("相机蓝牙已断开")
         var f: CompletableFuture<Result>? = null
         for (attempt in 1..5) {
             val candidate = CompletableFuture<Result>()
@@ -192,11 +202,11 @@ class BleGattLink(private val context: Context, private val device: BluetoothDev
             pending = null
             Thread.sleep(150)
         }
-        val started = f ?: throw IOException("$what: richiesta Bluetooth rifiutata dal telefono")
+        val started = f ?: throw IOException("$what：手机拒绝蓝牙请求")
         try {
-            val r = await(started, OP_TIMEOUT_MS, "$what: la camera non risponde via Bluetooth")
+            val r = await(started, OP_TIMEOUT_MS, "$what：相机未响应蓝牙请求")
             if (r.status != BluetoothGatt.GATT_SUCCESS) {
-                DebugLog.add("BLE $what -> stato GATT ${r.status}")
+                DebugLog.add("BLE $what → GATT 状态 ${r.status}")
                 throw GattLink.GattException(what, r.status)
             }
             return r.value
@@ -209,13 +219,13 @@ class BleGattLink(private val context: Context, private val device: BluetoothDev
 
     override fun read(service: String, characteristic: String): ByteArray {
         val c = characteristic(service, characteristic)
-        return gattOp("Lettura ${DebugLog.short(characteristic)}") { it.readCharacteristic(c) } ?: ByteArray(0)
+        return gattOp("读取 ${DebugLog.short(characteristic)}") { it.readCharacteristic(c) } ?: ByteArray(0)
     }
 
     @Suppress("DEPRECATION")
     override fun write(service: String, characteristic: String, value: ByteArray) {
         val c = characteristic(service, characteristic)
-        gattOp("Scrittura ${DebugLog.short(characteristic)} in ${DebugLog.short(service)}") { g ->
+        gattOp("写入 ${DebugLog.short(characteristic)}，服务 ${DebugLog.short(service)}") { g ->
             if (Build.VERSION.SDK_INT >= 33) {
                 g.writeCharacteristic(c, value, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == BluetoothStatusCodes.SUCCESS
             } else {
@@ -229,16 +239,16 @@ class BleGattLink(private val context: Context, private val device: BluetoothDev
     @Suppress("DEPRECATION")
     override fun enableNotifications(service: String, characteristic: String) {
         val c = characteristic(service, characteristic)
-        val g = gatt ?: throw IOException("Bluetooth non connesso")
+        val g = gatt ?: throw IOException("蓝牙未连接")
         queueFor(characteristic.uppercase(Locale.ROOT)).clear()
-        if (!g.setCharacteristicNotification(c, true)) throw IOException("Notifiche Bluetooth non attivabili")
+        if (!g.setCharacteristicNotification(c, true)) throw IOException("无法启用蓝牙通知")
         val d = c.getDescriptor(CCCD) ?: return
         val v = if (c.properties and BluetoothGattCharacteristic.PROPERTY_INDICATE != 0) {
             BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
         } else {
             BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
         }
-        gattOp("Notifiche Bluetooth") { gg ->
+        gattOp("蓝牙通知") { gg ->
             if (Build.VERSION.SDK_INT >= 33) {
                 gg.writeDescriptor(d, v) == BluetoothStatusCodes.SUCCESS
             } else {
@@ -249,19 +259,19 @@ class BleGattLink(private val context: Context, private val device: BluetoothDev
     }
 
     override fun awaitNotification(characteristic: String, timeoutMs: Long): ByteArray? {
-        if (!isConnected) throw IOException("Bluetooth disconnesso dalla camera")
+        if (!isConnected) throw IOException("相机蓝牙已断开")
         return try {
             queueFor(characteristic.uppercase(Locale.ROOT)).poll(timeoutMs, TimeUnit.MILLISECONDS)
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
-            throw IOException("Interrotto")
+            throw IOException("已中断")
         }
     }
 
     override fun isBonded(): Boolean = device.bondState == BluetoothDevice.BOND_BONDED
 
     override fun requestBond() {
-        DebugLog.add("BLE richiesta bonding (stato attuale ${device.bondState})")
+        DebugLog.add("BLE 请求绑定（当前状态 ${device.bondState}）")
         if (device.bondState == BluetoothDevice.BOND_NONE) device.createBond()
     }
 
@@ -270,7 +280,7 @@ class BleGattLink(private val context: Context, private val device: BluetoothDev
             Thread.sleep(ms)
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
-            throw IOException("Interrotto")
+            throw IOException("已中断")
         }
     }
 
@@ -294,7 +304,7 @@ class BleGattLink(private val context: Context, private val device: BluetoothDev
     }
 
     fun close() {
-        if (gatt != null) DebugLog.add("BLE chiudo il collegamento con ${device.address}")
+        if (gatt != null) DebugLog.add("BLE 正在断开与 ${device.address} 的连接")
         isConnected = false
         val g = gatt ?: return
         gatt = null

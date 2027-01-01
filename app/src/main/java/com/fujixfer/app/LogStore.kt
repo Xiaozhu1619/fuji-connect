@@ -22,12 +22,18 @@ enum class LogKind(val id: String, val label: String) {
         fun guess(message: String): LogKind? {
             val m = message.trim().lowercase(Locale.ROOT)
             return when {
+                "网络" in m || "热点" in m || "网关" in m -> WIFI
+                m.startsWith("应用") || m.startsWith("屏幕") || m.startsWith("手机") || m.startsWith("电源") ||
+                    m.startsWith("查看器") || "解码" in m || "相框" in m || m.startsWith("保存目录") -> APP
                 "wi-fi" in m || "wifi" in m || "rete della" in m || "rete principale" in m || "connessione alla rete" in m ||
                     "network" in m || "joining" in m ||
                     "dhcp" in m || "onlost" in m || "onlosing" in m || "collegamento locale" in m || m.startsWith("caduta") -> WIFI
                 m.startsWith("app in ") || m.startsWith("avvio") || m.startsWith("schermo") || m.startsWith("telefono") ||
                     m.startsWith("video") || m.startsWith("visore") || m.startsWith("decoder") ||
                     "ottimizzazione batteria" in m -> APP
+                "相机" in m || "蓝牙" in m || "配对" in m || "相册" in m || "列表" in m ||
+                    "下载" in m || "原图" in m || "预览图" in m || "缩略图" in m || "卡槽" in m ||
+                    "元数据" in m || "会话" in m || m.startsWith("usb") -> CAMERA
                 m.startsWith("ble") || "ptp" in m || "elenco" in m || "originale" in m || "miniatur" in m || "anteprima" in m ||
                     "posizioni" in m || "galleria" in m || "sessione" in m || "metadati" in m || "giorni" in m ||
                     "abbinamento" in m || "candidato" in m || "download" in m || "camera" in m ||
@@ -40,7 +46,9 @@ enum class LogKind(val id: String, val label: String) {
         /** Lines that report a failure or a drop: they get the red bar and the "Errori" chip. */
         fun looksLikeError(message: String): Boolean {
             val m = message.trim().lowercase(Locale.ROOT)
-            return m.startsWith("errore") || m.startsWith("eccezione") || m.startsWith("caduta") ||
+            return "失败" in m || "错误" in m || "异常" in m || "超时" in m || "无法" in m ||
+                "断开相机网络" in m || "相机已关闭" in m || "连接中断" in m || "被拒绝" in m ||
+                "不可用" in m || "不足" in m || m.startsWith("errore") || m.startsWith("eccezione") || m.startsWith("caduta") ||
                 "errore" in m || "fallit" in m || "non riuscit" in m || "timeout" in m || "socket chiuso" in m ||
                 "ha spento il suo wi-fi" in m || "error" in m || "failed" in m || "timed out" in m
         }

@@ -116,8 +116,6 @@ class ConnectActions(
     val onLog: () -> Unit,
     val onShareLog: () -> Unit,
     val onSavedGallery: () -> Unit = {},
-    val onSettings: () -> Unit = {},
-    val onFrame: () -> Unit = {},
 )
 
 @Composable
@@ -472,21 +470,25 @@ fun errorUiFor(ctx: android.content.Context, detail: String, log: String): Error
     // Only the display copy is localized. Copying diagnostics still includes the original exception.
     val m = detail.trim().lowercase()
     val msg = when {
+        detail == s(R.string.ex_ble_not_found) -> detail
         "usb bulk-in" in m -> s(R.string.usb_read_error)
         "usb bulk-out" in m -> s(R.string.usb_write_error)
-        has(m, "accesso alle foto", "access to the photos", "access to photos") -> s(R.string.sky_access)
-        has(m, "devicebusy", "device busy") -> s(R.string.sky_busy)
-        has(m, "nome della rete") -> s(R.string.sky_ssid)
-        has(m, "non ha acceso il wi-fi", "avvio del wi-fi") -> s(R.string.sky_wifi_start)
-        has(m, "abbinata", "abbinamento", "non sembra una fotocamera", "identificazione bluetooth") -> s(R.string.sky_pair)
-        has(m, "init reply", "cannot connect to camera", "closed the connection", "sessione") -> s(R.string.sky_session)
+        has(m, "未允许访问照片", "accesso alle foto", "access to the photos", "access to photos") -> s(R.string.sky_access)
+        has(m, "相机正忙", "devicebusy", "device busy") -> s(R.string.sky_busy)
+        has(m, "未提供 wi-fi 名称", "nome della rete") -> s(R.string.sky_ssid)
+        has(m, "开启 wi-fi 超时", "不支持通过蓝牙启动 wi-fi", "non ha acceso il wi-fi", "avvio del wi-fi") -> s(R.string.sky_wifi_start)
+        has(m, "配对", "不是富士相机", "蓝牙识别码", "abbinata", "abbinamento", "non sembra una fotocamera", "identificazione bluetooth") -> s(R.string.sky_pair)
+        has(m, "打开会话", "init reply", "cannot connect to camera", "closed the connection", "sessione") -> s(R.string.sky_session)
         else -> detail.trim().replaceFirstChar { it.uppercase() }
     }
     return when {
-        has(m, "non ha acceso il wi-fi", "avvio del wi-fi", "nome della rete", "did not turn on its wi-fi", "network name") -> ErrorUi(
+        has(m, "开启 wi-fi 超时", "不支持通过蓝牙启动 wi-fi", "未提供 wi-fi 名称", "non ha acceso il wi-fi", "avvio del wi-fi", "nome della rete", "did not turn on its wi-fi", "network name") -> ErrorUi(
             s(R.string.err_wifi_title), msg, R.drawable.ic_wifi_off, listOf(TIP_USB, TIP_APPS, TIP_NEAR), log,
         )
-        has(m, "配对", "non risulta abbinata", "abbinamento", "non sembra una fotocamera", "identificazione", "pairing", "not look like a camera") -> ErrorUi(
+        detail == s(R.string.ex_ble_not_found) -> ErrorUi(
+            s(R.string.err_bluetooth_title), msg, R.drawable.ic_bluetooth, listOf(TIP_NEAR, TIP_APPS), log,
+        )
+        has(m, "配对", "不是富士相机", "蓝牙识别码", "non risulta abbinata", "abbinamento", "non sembra una fotocamera", "identificazione", "pairing", "not look like a camera") -> ErrorUi(
             s(R.string.err_pairing_title), msg, R.drawable.ic_bluetooth,
             listOf(
                 R.drawable.ic_camera to s(R.string.tip_pairing),
@@ -519,7 +521,7 @@ fun errorUiFor(ctx: android.content.Context, detail: String, log: String): Error
             ),
             log,
         )
-        has(m, "access to photos", "会话", "sessione", "session", "closed the connection", "cannot connect", "accesso alle foto", "access to the photos", "init reply") -> ErrorUi(
+        has(m, "未允许访问照片", "access to photos", "会话", "sessione", "session", "closed the connection", "cannot connect", "accesso alle foto", "access to the photos", "init reply") -> ErrorUi(
             s(R.string.err_session_title), msg, R.drawable.ic_camera, listOf(TIP_APPS, TIP_NEAR), log,
         )
         else -> ErrorUi(s(R.string.err_generic_title), msg, R.drawable.ic_wifi_off, listOf(TIP_NEAR, TIP_USB, TIP_APPS), log)

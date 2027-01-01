@@ -58,7 +58,7 @@ object DebugLog {
                 try {
                     store?.prune()
                 } catch (e: Exception) {
-                    Log.w("FujiTransfer", "pulizia del registro non riuscita: ${e.message}")
+                    Log.w("FujiTransfer", "清理日志失败：${e.message}")
                 }
             }
             writer.scheduleWithFixedDelay({ flush() }, 1, 1, TimeUnit.SECONDS)
@@ -68,7 +68,7 @@ object DebugLog {
         } catch (e: Exception) {
             "?"
         }
-        detail("avvio dell'app: 富士互联 $v, ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+        detail("应用启动：Fuji Connect $v，${Build.MANUFACTURER} ${Build.MODEL}，Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
     }
 
     private fun newFile(d: File) =
@@ -116,7 +116,7 @@ object DebugLog {
             f.appendText(batch.joinToString("\n", postfix = "\n"))
             if (f.length() > MAX_FILE) dir?.let { file = newFile(it) }
         } catch (e: Exception) {
-            Log.w("FujiTransfer", "registro su file non scritto: ${e.message}")
+            Log.w("FujiTransfer", "写入日志文件失败：${e.message}")
         }
     }
 
@@ -134,7 +134,7 @@ object DebugLog {
                 st.prune()
             }
         } catch (e: Exception) {
-            Log.w("FujiTransfer", "registro nel database non scritto: ${e.message}")
+            Log.w("FujiTransfer", "写入日志数据库失败：${e.message}")
         }
     }
 
@@ -144,7 +144,7 @@ object DebugLog {
         return try {
             store?.query(kind, errorsOnly, limit).orEmpty()
         } catch (e: Exception) {
-            Log.w("FujiTransfer", "registro nel database non letto: ${e.message}")
+            Log.w("FujiTransfer", "读取日志数据库失败：${e.message}")
             emptyList()
         }
     }
@@ -194,10 +194,10 @@ object DebugLog {
         try {
             store?.clear()
         } catch (e: Exception) {
-            Log.w("FujiTransfer", "registro nel database non svuotato: ${e.message}")
+            Log.w("FujiTransfer", "清空日志数据库失败：${e.message}")
         }
         revision++
-        detail("registro a schermo svuotato dall'utente")
+        detail("用户已清空屏幕日志")
     }
 
     fun hex(b: ByteArray?, max: Int = 32): String {

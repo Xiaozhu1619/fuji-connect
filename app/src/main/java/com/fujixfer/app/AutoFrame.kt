@@ -49,7 +49,7 @@ internal data class FrameTarget private constructor(
         val jpegName = if (name.substringAfterLast('.').lowercase() in setOf("jpg", "jpeg")) name else "$stem.jpg"
         val values = ContentValues().apply { put(Columns.DISPLAY_NAME, jpegName) }
         if (runCatching { resolver.update(framed, values, null, null) }.getOrNull() != 1) {
-            DebugLog.add("Frame: kept $copyName")
+            DebugLog.add("相框：已保留 $copyName")
         }
     }
 
@@ -103,10 +103,10 @@ internal object AutoFrame {
                         PhotoFrame.save(app, photo.uri, selected, photo.takeIf { overwrite && overwriteAllowed(prefs) }, backdrop.value)
                         true
                     } catch (e: Exception) {
-                        DebugLog.add("Frame: ${photo.uri.lastPathSegment} · ${e.javaClass.simpleName}")
+                        DebugLog.add("相框处理失败：${photo.uri.lastPathSegment} · ${e.javaClass.simpleName}")
                         false
                     } catch (_: OutOfMemoryError) {
-                        DebugLog.add("Frame: insufficient memory")
+                        DebugLog.add("相框处理失败：内存不足")
                         false
                     }
                     run.record(saved)

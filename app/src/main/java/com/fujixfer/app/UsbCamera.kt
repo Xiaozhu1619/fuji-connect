@@ -41,8 +41,8 @@ object UsbCamera {
 
     fun openSession(usb: UsbManager, device: UsbDevice, compatibility: Boolean, attempt: Int): PtpSession {
         val profile = UsbProfile.forAttempt(compatibility, attempt)
-        log("attempt=${attempt + 1} device=${id(device)} permission=${usb.hasPermission(device)} " +
-            "profile=$profile read=${profile.readBytes} openTid=${profile.openTid}")
+        log("尝试=${attempt + 1} 设备=${id(device)} 权限=${usb.hasPermission(device)} " +
+            "配置=$profile 读取字节=${profile.readBytes} openTid=${profile.openTid}")
         val iface = findPtpInterface(device) ?: throw IOException("USB: no PTP interface")
         var inEp: UsbEndpoint? = null
         var outEp: UsbEndpoint? = null
@@ -52,7 +52,7 @@ object UsbCamera {
             if (e.direction == UsbConstants.USB_DIR_IN) inEp = e else outEp = e
         }
         if (inEp == null || outEp == null) throw IOException("USB: missing PTP bulk endpoints")
-        log("interface=${iface.id} class=${iface.interfaceClass}/${iface.interfaceSubclass}/${iface.interfaceProtocol} " +
+        log("接口=${iface.id} 类型=${iface.interfaceClass}/${iface.interfaceSubclass}/${iface.interfaceProtocol} " +
             "IN=0x${inEp.address.toString(16)}/${inEp.maxPacketSize} OUT=0x${outEp.address.toString(16)}/${outEp.maxPacketSize}")
         val conn = usb.openDevice(device) ?: throw IOException("USB openDevice failed")
         var claimed = false
@@ -73,7 +73,7 @@ object UsbCamera {
             val bulk = UsbBulk(conn, iface, inEp, outEp)
             val session = PtpSession(PacketLink(bulk, profile.readBytes, TIMEOUT_MS, TIMEOUT_MS))
             session.openUsbSession(profile, bulk::trace)
-            log("session ready profile=$profile nextTid=${session.nextTransactionId()}")
+            log("会话就绪，配置=$profile nextTid=${session.nextTransactionId()}")
             return session
         } catch (e: Exception) {
             if (claimed) runCatching { conn.releaseInterface(iface) }
@@ -93,7 +93,7 @@ object UsbCamera {
         val halted = n == 2 && (status[0].toInt() and 1) != 0
         val clear = if (halted) conn.controlTransfer(0x02, 1, 0, ep.address, null, 0, 500) else null
         val state = if (n == 2) Ptp.u16(status, 0).toString() else "unavailable($n)"
-        log("endpoint=0x${ep.address.toString(16)} status=$state" + if (clear != null) " clearHalt=$clear" else "")
+        log("端点=0x${ep.address.toString(16)} 状态=$state" + if (clear != null) " clearHalt=$clear" else "")
     }
 
     private class UsbBulk(
@@ -110,7 +110,7 @@ object UsbCamera {
         // Full trace in the export. Sample repetitive successes on large cards for the UI and logcat.
         fun trace(line: String) {
             if (line.startsWith("folder ")) {
-                log(line)
+                log(line.replaceFirst("folder handle=", "文件夹句柄="))
                 return
             }
             val failed = " -> OK " !in line
@@ -120,9 +120,9 @@ object UsbCamera {
 
         private fun failure(direction: String, n: Int, requested: Int, start: Long, limit: Int): Nothing {
             val ms = SystemClock.elapsedRealtime() - start
-            val reason = if (ms >= limit) "deadline" else "transfer error"
-            val detail = "USB bulk-$direction $reason op=$command rc=$n requested=$requested " +
-                "received=$bytesIn elapsed=${ms}ms limit=${limit}ms"
+            val reason = if (ms >= limit) "传输超时" else "传输错误"
+            val detail = "USB bulk-$direction $reason op=$command rc=$n 请求=$requested " +
+                "已接收=$bytesIn 耗时=${ms}ms 时限=${limit}ms"
             DebugLog.add(detail, LogKind.CAMERA, error = true)
             throw IOException(detail)
         }
@@ -131,7 +131,7 @@ object UsbCamera {
             val start = SystemClock.elapsedRealtime()
             val n = conn.bulkTransfer(inEp, buf, maxLen, timeoutMs)
             if (n < 0) failure("in", n, maxLen, start, timeoutMs)
-            if (commands <= 4) log("IN op=$command requested=$maxLen bytes=$n elapsed=${SystemClock.elapsedRealtime() - start}ms")
+            if (commands <= 4) log("接收 op=$command 请求=$maxLen 字节数=$n 耗时=${SystemClock.elapsedRealtime() - start}ms")
             bytesIn += n
             return n
         }
@@ -141,7 +141,7 @@ object UsbCamera {
                 command = "0x${Ptp.u16(buf, off + 6).toString(16)} tid=${Ptp.u32(buf, off + 8)}"
                 commands++
                 bytesIn = 0
-                if (commands <= 4) log("OUT op=$command bytes=$len")
+                if (commands <= 4) log("发送 op=$command 字节数=$len")
             }
             var pos = off
             var left = len
@@ -160,7 +160,7 @@ object UsbCamera {
             try {
                 conn.releaseInterface(iface)
             } catch (e: RuntimeException) {
-                log("release during detach: $e")
+                log("拔出后释放连接：$e")
             } finally {
                 conn.close()
             }

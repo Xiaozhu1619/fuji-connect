@@ -2,8 +2,6 @@ package com.fujixfer.app
 
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -88,8 +86,8 @@ fun PreviewScreen(ui: PreviewUi, onBack: () -> Unit, onSelect: () -> Boolean, on
         AnimatedVisibility(
             visible = showDetails,
             modifier = Modifier.align(Alignment.BottomCenter),
-            enter = slideInVertically(tween(320, easing = CubicBezierEasing(.22f, 1f, .36f, 1f))) { it } + fadeIn(tween(220)),
-            exit = slideOutVertically(tween(250, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(150)),
+            enter = slideInVertically(tween(330, easing = OpticalEnter)) { it } + fadeIn(tween(220)),
+            exit = slideOutVertically(tween(220, easing = OpticalExit)) { it } + fadeOut(tween(200)),
         ) {
             Column(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))

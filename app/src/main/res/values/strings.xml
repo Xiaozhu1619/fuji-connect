@@ -59,6 +59,18 @@
     <string name="camera_lower">camera</string>
     <string name="camera_usb">USB camera</string>
     <string name="cancel">Cancel</string>
+    <string name="camera_join_title">Connect to camera Wi-Fi?</string>
+    <string name="camera_join_action">Connect</string>
+    <string name="camera_current_wifi">Current Wi-Fi network</string>
+    <string name="camera_join_info">Check the network name. If Android shows a device picker, tap Connect again.</string>
+    <string name="camera_join_open">No password was provided. Your phone may warn that the network is insecure. Connect only if the name matches your camera.</string>
+    <string-array name="wifi_failures">
+        <item>Unable to join the camera network. Move closer and retry.</item>
+        <item>Camera network authentication failed. Check the password or pair again.</item>
+        <item>No IP address received. Restart the camera hotspot.</item>
+        <item>Camera network not found. Try 2.4 GHz if available.</item>
+        <item>Camera network did not respond. Check camera power and distance.</item>
+    </string-array>
     <string name="cancel_dl">Cancel download</string>
     <string name="cancel_dl_title">Cancel the download?</string>
     <plurals name="cancel_kept">
@@ -105,7 +117,7 @@
     <string name="close_notice">Close notice</string>
     <string name="connect">Connect</string>
     <string name="connect_usb">Connect via USB</string>
-    <string name="connection_title">Connection</string>
+    <string name="connection_title">Connect camera</string>
     <string name="continue_">Continue</string>
     <string name="copy">Copy</string>
     <string name="copy_details">Copy the technical details</string>
@@ -135,7 +147,7 @@
     <string name="dl_counts">%1$d done · 1 in progress · %2$d queued</string>
     <string name="dlg_clear_log_body">The lines disappear from this screen. The full file you send with “Share” keeps them.</string>
     <string name="dlg_clear_log_title">Clear the log?</string>
-    <string name="dlg_clear_saved_body">The saved list of photos and the thumbnails are deleted. Downloaded photos stay where they are. The next connection reads everything from the camera again, so it is slower.</string>
+    <string name="dlg_clear_saved_body">The cached list, thumbnails, previews and photo locations will be deleted. Downloaded photos stay where they are. The next connection reads everything from the camera again, so it is slower.</string>
     <string name="dlg_clear_saved_title">Clear the list and thumbnails?</string>
     <string name="dlg_disconnect_body">To get back to the gallery you will have to connect again.</string>
     <string name="dlg_disconnect_title">Disconnect the camera?</string>
@@ -202,7 +214,10 @@
     <string name="ev_fail_wifi">Turning on the camera\'s Wi-Fi: failed</string>
     <string name="ev_joined">Phone joined to the camera\'s network</string>
     <string name="ex_ble_link">Bluetooth connection failed</string>
-    <string name="ex_ble_not_found">Camera not found over Bluetooth. Turn it on and check that its Bluetooth is on (if XApp is open, close it and try again).</string>
+    <string name="ex_ble_not_found">No camera detected over Bluetooth. Close XApp and disconnect other phones. For the first connection, keep the camera on its Pairing Registration screen.</string>
+    <string name="ex_wifi_off">Turn on Wi-Fi on your phone before joining the camera network.</string>
+    <string name="ex_wifi_rejected">The camera network request was cancelled. If the network was not found, try switching the camera to 2.4 GHz if available.</string>
+    <string name="st_wifi_retry">Searching again for %1$s…</string>
     <string name="ex_bluetooth_off">Turn on the phone\'s Bluetooth and try again</string>
     <string name="ex_cancelled">Cancelled</string>
     <string name="ex_cannot_open">The file cannot be opened</string>
@@ -294,11 +309,11 @@
     <string name="map_all_above">All the photos with a position are up here</string>
     <string name="map_and_others">%1$s and %2$d more</string>
     <string name="map_cd_partly">partly selected</string>
-    <string name="map_cd_pick">tap to pick</string>
+    <string name="map_cd_pick">zoom in and show photos</string>
     <string name="map_cd_selected">selected</string>
-    <string name="map_cd_sheet">Selection: tap to open, collapse or hide</string>
+    <string name="map_cd_sheet">Tap to expand or collapse the journal</string>
     <string name="map_cd_split">tap to zoom in, touch and hold to pick all of them</string>
-    <string name="map_fit_all">Show all photos with a position</string>
+    <string name="map_fit_all">Show all locations</string>
     <string name="map_hold_circle">Touch and hold a circle to pick all of it</string>
     <string name="map_in_zones">" in %1$d areas"</string>
     <string name="map_include_no_gps">Include photos with no position</string>
@@ -306,17 +321,47 @@
         <item quantity="one">%1$d photo, taken without a geotag</item>
         <item quantity="other">%1$d photos, taken without a geotag</item>
     </plurals>
-    <string name="map_no_gps">No photos with a position. The X-M5 has no GPS: only photos taken while the phone was sending it the position over Bluetooth have one.</string>
+    <string name="map_camera_empty">No photos on the camera have known locations.</string>
+    <string name="geo_title">Bluetooth location sync</string>
+    <string name="geo_switch">Send phone location to camera</string>
+    <string name="geo_hint">Send phone locations to the paired camera over Bluetooth, including in the background.</string>
+    <string name="geo_no_pair">Pair a camera in this app first.</string>
+    <string name="geo_interval">Sync interval</string>
+    <string name="geo_seconds">%1$d s</string>
+    <string name="geo_confirm">Share precise location, fix time and available altitude and speed with this camera over Bluetooth in the background. Photos can reveal where they were taken.\n\nEnable smartphone location sync and geotagging on the camera. You can stop sharing from the ongoing notification.</string>
+    <string name="geo_enable">Enable sync</string>
+    <string name="geo_stop">Stop sync</string>
+    <string name="geo_permission">Allow precise location, Bluetooth and notifications</string>
+    <string name="geo_failed">Check location services and enable sync again</string>
+    <string name="geo_connecting">Location sync · Connecting via Bluetooth</string>
+    <string name="geo_paused">Location sync paused during transfer</string>
+    <string name="geo_bluetooth">Location sync · Turn on Bluetooth</string>
+    <string name="geo_gps_off">Location sync · Turn on phone location</string>
+    <string name="geo_retry">Location sync · Waiting to reconnect</string>
+    <string name="geo_unsupported">Camera does not support Bluetooth location sync</string>
+    <string name="geo_camera_off">Bluetooth connected · Enable sync on camera</string>
+    <string name="geo_wait_fix">Bluetooth connected · Waiting for location</string>
+    <string name="geo_sent">Bluetooth connected · Location sent</string>
+    <string name="geo_denied">Sync is off. Allow precise location, nearby devices and notifications in system settings.</string>
+    <string name="map_unknown_region">Unknown area</string>
+    <string name="map_resolving">Locating areas</string>
+    <string name="map_no_gps">Connect a camera to record locations from photos with GPS data.</string>
     <string name="map_no_place">No place</string>
     <string name="map_not_found">Place not found</string>
-    <string name="map_offline">Without internet the map does not load. The areas and photos still work.</string>
+    <string name="map_offline">The basemap is offline. Saved locations are still available.</string>
     <string name="map_other_place">Other place</string>
     <string name="map_outside">Outside this area</string>
     <string name="map_place_n">Place · %1$d</string>
     <string name="map_reading">Reading the positions from the photos (%1$d of %2$d)…</string>
     <string name="map_search">Search for a place</string>
     <string name="map_tap_circle">Tap a circle to get closer</string>
-    <string name="map_title">Filter by place</string>
+    <string name="map_title">Photo Journal</string>
+    <string name="map_overview">Overview</string>
+    <string name="map_summary">Shooting days · %1$d    Photos · %2$d</string>
+    <string name="map_recent">Photos by area and date</string>
+    <string name="map_archived">These locations are saved. The photos are outside the current album.</string>
+    <string name="map_album">View in album · %1$d</string>
+    <string name="map_unknown_date">Capture dates are unavailable.</string>
     <string name="map_with_no_gps">, including those with no position</string>
     <string name="map_zone">Area</string>
     <string name="map_zones_picked">Areas picked</string>
@@ -540,6 +585,7 @@
     <string name="wifi_joined">Wi-Fi joined</string>
     <string name="wifi_not_joined">Wi-Fi not joined</string>
     <string name="wifi_starting">Wi-Fi starting</string>
+    <string name="work_metadata">Reading photo metadata</string>
     <string name="work_listing">Loading the photos from the camera</string>
     <string name="work_meta">Reading places and films</string>
     <string name="x_of_about_y">%1$s of about %2$s</string>
@@ -590,5 +636,17 @@
     <string name="sky_ready">Connected</string>
     <string name="sky_saved">Saved gallery</string>
     <string name="sky_retry">Check the camera and try again</string>
+    <string name="gallery_newest">Date · Newest first</string>
+    <string name="gallery_oldest">Date · Oldest first</string>
+    <string name="map_unavailable">%1$d more outside this album.</string>
+    <string name="live_mode">Live view</string>
+    <string name="live_title">Live view</string>
+    <string name="live_home">Return home</string>
+    <string name="live_enter">Open live view</string>
+    <string name="live_wifi">Use Bluetooth to connect to camera Wi-Fi for live view.</string>
+    <string name="live_busy">Wait for the album or transfer to finish.</string>
+    <string name="live_starting">Starting live view…</string>
+    <string name="live_closing">Restoring gallery…</string>
+    <string name="live_failed">No live feed. Check the camera mode and try again.</string>
 </resources>
 

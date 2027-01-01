@@ -43,7 +43,7 @@ internal class UsbWatch(
                 val present = try {
                     matches(usb.deviceList[camera.deviceName])
                 } catch (e: RuntimeException) {
-                    DebugLog.detail("USB presence check: $e")
+                    DebugLog.detail("USB 设备检测：$e")
                     true
                 }
                 if (!present && active.get()) disconnected(this, "device missing")

@@ -19,6 +19,8 @@ public final class Exif {
          * clockwise (2, 4, 5, 7 mirrored). 0 when the file has no EXIF block or no such tag.
          */
         public int orientation;
+        /** The orientation and GPS directories were readable, including a confirmed absence of GPS. */
+        public boolean directoryComplete;
 
         public boolean hasPosition() {
             return !Double.isNaN(lat) && !Double.isNaN(lon) && !(lat == 0 && lon == 0);
@@ -60,7 +62,11 @@ public final class Exif {
         while (p + 4 <= d.length) {
             if ((d[p] & 0xFF) != 0xFF) return;
             int marker = d[p + 1] & 0xFF;
-            if (marker == 0xDA || marker == 0xD9) return; // image data: no more metadata
+            if (marker == 0xDA || marker == 0xD9) {
+                // A valid scan reached image data without an EXIF segment.
+                out.directoryComplete = !orientationOnly && marker == 0xDA;
+                return;
+            }
             int len = ((d[p + 2] & 0xFF) << 8) | (d[p + 3] & 0xFF);
             int seg = p + 4;
             if (marker == 0xE1 && seg + 6 <= d.length && d[seg] == 'E' && d[seg + 1] == 'x' && d[seg + 2] == 'i'
@@ -92,6 +98,8 @@ public final class Exif {
             if (tag == 0x8769) exif = r.u32(e + 8);
         }
         if (gps > 0) readGps(r, gps, out);
+        out.directoryComplete = !orientationOnly && ifd0 >= 8 && ifd0 + 2 + 12L * n <= end - base
+                && (gps < 0 || out.hasPosition());
         if (exif > 0) {
             int m = r.u16(exif);
             for (int i = 0; i < m; i++) {

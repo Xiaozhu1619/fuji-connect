@@ -11,12 +11,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -29,6 +27,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -163,6 +164,7 @@ private fun FrameThemeManager(
     val grid = if (cloud) cloudGrid else localGrid
     var drag by remember { mutableStateOf<String?>(null) }
     var center by remember { mutableStateOf(Offset.Zero) }
+    var fingerY by remember { mutableFloatStateOf(0f) }
     val current by rememberUpdatedState(themes)
     val latestHidden by rememberUpdatedState(hidden)
     fun move(from: Int, to: Int) {
@@ -172,9 +174,39 @@ private fun FrameThemeManager(
         FrameThemes.arrange(prefs, order, latestHidden)
         reload()
     }
+    val edge = with(LocalDensity.current) { 64.dp.toPx() }
+    fun reorder(id: String) {
+        val layout = localGrid.layoutInfo
+        val y = center.y.coerceIn(layout.viewportStartOffset.toFloat(), layout.viewportEndOffset.toFloat())
+        val target = layout.visibleItemsInfo.minByOrNull {
+            val dx = center.x - (it.offset.x + it.size.width / 2f)
+            val dy = y - (it.offset.y + it.size.height / 2f)
+            dx * dx + dy * dy
+        } ?: return
+        move(current.indexOfFirst { it.id == id }, target.index)
+    }
+    LaunchedEffect(drag, cloud) {
+        val id = drag ?: return@LaunchedEffect
+        if (cloud) return@LaunchedEffect
+        var previous = withFrameNanos { it }
+        while (drag == id) {
+            val frame = withFrameNanos { it }
+            val dt = ((frame - previous) / 1e9f).coerceAtMost(.05f)
+            previous = frame
+            val layout = localGrid.layoutInfo
+            val speed = when {
+                fingerY < layout.viewportStartOffset + edge -> (fingerY - layout.viewportStartOffset - edge) / edge
+                fingerY > layout.viewportEndOffset - edge -> (fingerY - layout.viewportEndOffset + edge) / edge
+                else -> 0f
+            }.coerceIn(-1f, 1f)
+            if (speed != 0f && localGrid.scrollBy(speed * edge * 10f * dt) != 0f && drag == id) reorder(id)
+        }
+    }
+    var fetchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     fun fetch() {
+        fetchJob?.cancel()
         catalog = null
-        scope.launch { catalog = withContext(Dispatchers.IO) { ThemeCatalog.fetch(context) } }
+        fetchJob = scope.launch { catalog = withContext(Dispatchers.IO) { ThemeCatalog.fetch() } }
     }
     BackHandler(cloud) { cloud = false }
     Column(Modifier.fillMaxSize().background(c.background)) {
@@ -183,6 +215,16 @@ private fun FrameThemeManager(
         }
         val source = catalog
         val list = if (cloud) source?.entries.orEmpty().map { it.theme } else themes
+        if (cloud && source?.online == false) {
+            Column(Modifier.fillMaxWidth().weight(1f).padding(24.dp),
+                verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(painterResource(R.drawable.ic_wifi_off), null, Modifier.size(48.dp), tint = c.error)
+                Text(stringResource(R.string.catalog_fallback), Modifier.padding(top = 18.dp),
+                    style = type(19, 26, medium = true), color = c.onSurface)
+                Text(stringResource(R.string.catalog_help), Modifier.padding(top = 8.dp),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center, style = type(13, 20), color = c.onSurfaceVariant)
+            }
+        } else {
         Text(stringResource(when {
             !cloud -> R.string.frame_manage_hint
             source == null -> R.string.catalog_loading
@@ -198,38 +240,51 @@ private fun FrameThemeManager(
                 val dragging = drag == theme.id
                 fun position() = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key == theme.id }
                 fun middle() = position()?.let { Offset(it.offset.x + it.size.width / 2f, it.offset.y + it.size.height / 2f) } ?: Offset.Zero
-                val placement = if (dragging || cloud) Modifier else Modifier.animateItem(
-                    fadeInSpec = null, placementSpec = tween(230), fadeOutSpec = null)
-                Column(placement.zIndex(if (dragging) 2f else 0f).graphicsLayer {
-                    if (dragging) {
-                        val delta = center - middle()
-                        translationX = delta.x
-                        translationY = delta.y
-                        scaleX = 1.04f
-                        scaleY = 1.04f
+                val scale by animateFloatAsState(if (dragging) 1.035f else 1f,
+                    tween(160, easing = OpticalEnter), label = "lift theme")
+                val settle = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
+                val dropScope = rememberCoroutineScope()
+                fun release() {
+                    if (drag != theme.id) return
+                    val offset = center - middle()
+                    drag = null
+                    dropScope.launch {
+                        settle.snapTo(offset)
+                        settle.animateTo(Offset.Zero, tween(210, easing = OpticalEnter))
                     }
+                }
+                val placement = if (dragging || cloud) Modifier else Modifier.animateItem(
+                    fadeInSpec = null, placementSpec = tween(230, easing = OpticalEnter), fadeOutSpec = null)
+                Column(placement.zIndex(if (dragging || settle.isRunning) 2f else 0f).graphicsLayer {
+                    val delta = if (dragging) center - middle() else settle.value
+                    translationX = delta.x
+                    translationY = delta.y
+                    scaleX = scale
+                    scaleY = scale
                 }.clip(RoundedCornerShape(16.dp)).background(c.surfaceContainer)) {
                     val gesture = if (cloud) Modifier else Modifier.pointerInput(theme.id, hidden) {
                         detectDragGesturesAfterLongPress(onDragStart = {
                             center = middle()
+                            fingerY = (position()?.offset?.y ?: 0) + it.y
                             drag = theme.id
-                        }, onDragEnd = { drag = null }, onDragCancel = { drag = null }) { change, amount ->
+                        }, onDragEnd = ::release, onDragCancel = ::release) { change, amount ->
                             change.consume()
                             center += amount
-                            val target = grid.layoutInfo.visibleItemsInfo.firstOrNull {
-                                center.x in it.offset.x.toFloat()..(it.offset.x + it.size.width).toFloat() &&
-                                    center.y in it.offset.y.toFloat()..(it.offset.y + it.size.height).toFloat()
-                            }
-                            if (target != null) move(current.indexOfFirst { it.id == theme.id }, target.index)
+                            fingerY += amount.y
+                            reorder(theme.id)
                         }
                     }
                     Box(Modifier.fillMaxWidth().aspectRatio(1.03f).then(gesture), contentAlignment = Alignment.Center) {
-                        Box(Modifier.fillMaxSize().padding(start = 13.dp, end = 13.dp, top = 29.dp, bottom = 5.dp)
+                        Box(Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, top = 32.dp, bottom = 5.dp)
                             .graphicsLayer { alpha = if (!cloud && off) .46f else 1f },
                             contentAlignment = Alignment.Center) {
                             ThemeMiniature(theme, sample)
                         }
-                        PageCorner(index + 1, !cloud && off, Modifier.align(Alignment.TopStart))
+                        Text((index + 1).toString().padStart(2, '0'),
+                            Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 8.dp),
+                            color = if (androidx.compose.foundation.isSystemInDarkTheme()) Color.White else Color.Black,
+                            style = type(12, 16).copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, fontFeatureSettings = "tnum"),
+                            maxLines = 1)
                     }
                     Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically) {
@@ -281,6 +336,7 @@ private fun FrameThemeManager(
                 }
             }
         }
+        }
         Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (cloud) {
                 FujiButton(stringResource(R.string.catalog_retry), { fetch() }, Modifier.weight(1f), ButtonKind.Outlined, enabled = source != null)
@@ -290,30 +346,6 @@ private fun FrameThemeManager(
                 FujiButton(stringResource(R.string.frame_add), onAdd, Modifier.weight(1f), ButtonKind.Filled, height = 46.dp, icon = R.drawable.ic_plus)
             }
         }
-    }
-}
-
-@Composable
-private fun PageCorner(number: Int, hidden: Boolean, modifier: Modifier) {
-    val colors = MaterialTheme.colorScheme
-    val edge = if (number < 100) 46.dp else 54.dp
-    Box(modifier.size(edge).graphicsLayer { alpha = if (hidden) .52f else 1f }) {
-        Canvas(Modifier.fillMaxSize()) {
-            val side = size.width
-            fun corner(length: Float) = androidx.compose.ui.graphics.Path().apply {
-                moveTo(0f, 0f)
-                lineTo(length, 0f)
-                lineTo(0f, length)
-                close()
-            }
-            drawPath(corner(side), colors.onSurface.copy(alpha = .12f))
-            drawPath(corner(side - 2.dp.toPx()), colors.inverseSurface)
-            drawLine(colors.inverseOnSurface.copy(alpha = .24f),
-                Offset(0f, side - 4.dp.toPx()), Offset(side - 4.dp.toPx(), 0f), .6.dp.toPx())
-        }
-        Text(number.toString().padStart(2, '0'), Modifier.padding(start = 8.dp, top = 6.dp),
-            color = colors.inverseOnSurface, maxLines = 1,
-            style = type(11, 15, medium = true).copy(fontFeatureSettings = "tnum"))
     }
 }
 

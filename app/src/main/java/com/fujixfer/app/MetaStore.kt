@@ -10,7 +10,7 @@ import android.database.sqlite.SQLiteOpenHelper
  * read yet, for rows written before orientation was kept: the background scan reads those files again once).
  */
 data class Meta(val lat: Double, val lon: Double, val film: String?, val orient: Int = 0) {
-    val hasPosition: Boolean get() = !lat.isNaN() && !lon.isNaN() && !(lat == 0.0 && lon == 0.0)
+    val hasPosition: Boolean get() = lat in -90.0..90.0 && lon in -180.0..180.0 && !(lat == 0.0 && lon == 0.0)
 }
 
 /**
@@ -29,11 +29,12 @@ class MetaStore(context: Context) : SQLiteOpenHelper(context, "meta.db", null, 2
         if (oldVersion < 2) db.execSQL("ALTER TABLE meta ADD COLUMN orient INTEGER DEFAULT 0")
     }
 
-    fun loadOrientations(): HashMap<String, Meta> {
+    fun loadMetadata(): HashMap<String, Meta> {
         val out = HashMap<String, Meta>()
-        readableDatabase.rawQuery("SELECT k, orient FROM meta WHERE orient BETWEEN 1 AND 8", null).use { c ->
+        readableDatabase.rawQuery("SELECT k, orient, lat, lon FROM meta", null).use { c ->
             while (c.moveToNext()) {
-                out[c.getString(0)] = Meta(Double.NaN, Double.NaN, null, c.getInt(1))
+                out[c.getString(0)] = Meta(if (c.isNull(2)) Double.NaN else c.getDouble(2),
+                    if (c.isNull(3)) Double.NaN else c.getDouble(3), null, c.getInt(1))
             }
         }
         return out
@@ -59,6 +60,9 @@ class MetaStore(context: Context) : SQLiteOpenHelper(context, "meta.db", null, 2
     }
 
     companion object {
+        fun key(photo: com.fujixfer.core.ObjectInfo) =
+            if (photo.usbSlot > 0) photo.downloadKey() else key(photo.filename, photo.captureDate)
+
         fun key(filename: String, captureDate: String) = "$filename|$captureDate"
     }
 }

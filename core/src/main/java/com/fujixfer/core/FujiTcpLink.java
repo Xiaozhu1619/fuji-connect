@@ -142,10 +142,10 @@ public final class FujiTcpLink implements PtpLink {
                 }
                 socketNo++;
                 if (o.onTrace != null && refused > 0 && socketNo == 1) {
-                    o.onTrace.accept("porta 55740 rifiutata " + refused + " volte, aperta dopo "
+                    o.onTrace.accept("端口 55740 被拒绝 " + refused + " 次，成功耗时 "
                             + (System.currentTimeMillis() - start) + " ms");
                 }
-                if (o.onTrace != null && socketNo > 1) o.onTrace.accept("nuovo socket n. " + socketNo);
+                if (o.onTrace != null && socketNo > 1) o.onTrace.accept("新建套接字 #" + socketNo);
                 String name = handshake(s, guid, friendlyName, o, deadline, told);
                 s.setSoTimeout(o.readTimeoutMs);
                 return new FujiTcpLink(s, name, sf, host, o);
@@ -156,13 +156,13 @@ public final class FujiTcpLink implements PtpLink {
                 // no answer on this socket: like XApp, drop it and try a fresh one until openWaitMs
                 closeQuietly(s);
                 last = e;
-                if (o.onTrace != null) o.onTrace.accept("nessuna risposta in " + o.handshakeTimeoutMs + " ms, chiudo il socket");
+                if (o.onTrace != null) o.onTrace.accept("未收到响应，等待 " + o.handshakeTimeoutMs + " ms 后关闭套接字");
                 if (System.currentTimeMillis() + o.initRetryDelayMs >= openDeadline) break;
                 sleep(o.initRetryDelayMs);
             } catch (IOException e) {
                 closeQuietly(s);
                 last = e;
-                if (o.onTrace != null) o.onTrace.accept("errore socket: " + e.getMessage());
+                if (o.onTrace != null) o.onTrace.accept("套接字错误：" + e.getMessage());
                 if (++failures >= o.connectAttempts
                         || System.currentTimeMillis() + o.initRetryDelayMs >= deadline) break;
                 sleep(o.initRetryDelayMs);
@@ -208,6 +208,19 @@ public final class FujiTcpLink implements PtpLink {
         onSlowReply = null;
     }
 
+    Socket liveSocket(int port) throws IOException {
+        Socket side = factory.createSocket();
+        try {
+            side.setTcpNoDelay(true);
+            side.connect(new InetSocketAddress(host, port), Math.min(2200, options.connectTimeoutMs));
+            side.setSoTimeout(6000);
+            return side;
+        } catch (IOException e) {
+            closeQuietly(side);
+            throw e;
+        }
+    }
+
     /** Opens one of the camera's extra ports (55741/55742) and keeps it open until close(). */
     void openSidePort(int port) throws IOException {
         Socket s = factory.createSocket();
@@ -251,7 +264,7 @@ public final class FujiTcpLink implements PtpLink {
             if (len < 8 || len > 4096) throw new IOException("Bad init reply length " + len);
             byte[] body = new byte[(int) len - 8];
             readFully(in, body, 0, body.length);
-            if (o.onTrace != null) o.onTrace.accept("risposta init: tipo " + type + ", " + len + " byte");
+            if (o.onTrace != null) o.onTrace.accept("初始化响应：类型 " + type + ", " + len + " 字节");
             if (type == INIT_COMMAND_ACK) {
                 return body.length > 20 ? decodeName(body, 20) : "";
             }
@@ -281,7 +294,7 @@ public final class FujiTcpLink implements PtpLink {
                 got += n;
             } catch (SocketTimeoutException e) {
                 if (System.currentTimeMillis() >= end) {
-                    throw new SocketTimeoutException("La camera non ha risposto all'apertura della sessione");
+                    throw new SocketTimeoutException("相机未响应打开会话的请求");
                 }
                 if (!told[0] && o.onWaitingForCamera != null) {
                     told[0] = true;

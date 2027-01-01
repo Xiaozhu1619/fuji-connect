@@ -70,7 +70,12 @@
     <string name="catalog_title">Online</string>
     <string name="catalog_loading">Loading themes from GitHub…</string>
     <string name="catalog_online">GitHub · Available offline after download</string>
-    <string name="catalog_fallback">GitHub unavailable. Showing bundled samples.</string>
+    <string name="tab_camera">Connect</string>
+    <string name="tab_map">Footprints</string>
+    <string name="tab_frame">Frames</string>
+    <string name="tab_settings">Settings</string>
+    <string name="catalog_help">Check your connection and refresh. Downloaded themes remain available in the theme manager.</string>
+    <string name="catalog_fallback">Cannot connect to GitHub</string>
     <string name="catalog_add">Get</string>
     <string name="catalog_added">Added</string>
     <string name="catalog_update">Update</string>

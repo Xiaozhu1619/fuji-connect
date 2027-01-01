@@ -121,18 +121,19 @@ internal fun FrameStyleDialog(style: FrameStyle, close: () -> Unit, select: (Fra
                 GlassIconButton(onClick = { dismiss(null) }) { Icon(painterResource(R.drawable.ic_close), stringResource(R.string.close), Modifier.size(19.dp), tint = c.onSurface) }
             }
             FramePicker(themes, pager, Modifier.fillMaxWidth().height(300.dp), info)
-            FrameInfoControls(info, themes[pager.currentPage]) { info = it }
-            if (!themes[pager.currentPage].plain && info.detail == FrameDetail.LOCATION) {
+            FrameInfoControls(info, themes[pager.settledPage]) { info = it }
+            if (!themes[pager.settledPage].plain && info.detail == FrameDetail.LOCATION) {
                 Text(stringResource(R.string.frame_gps_hint), color = c.onSurfaceVariant, style = type(11, 17), modifier = Modifier.padding(top = 4.dp))
             }
             Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 FujiButton(stringResource(R.string.cancel), { dismiss(null) }, Modifier.weight(1f), ButtonKind.Outlined, height = 48.dp)
                 FujiButton(stringResource(R.string.device_save), {
-                    val picked = FrameStyle(themes[pager.currentPage], info)
+                    if (pager.isScrollInProgress) return@FujiButton
+                    val picked = FrameStyle(themes[pager.settledPage], info)
                     dismiss {
                         select(picked)
                     }
-                }, Modifier.weight(1.3f), ButtonKind.Filled, enabled = !pager.isScrollInProgress, height = 48.dp)
+                }, Modifier.weight(1.3f), ButtonKind.Filled, height = 48.dp)
             }
         }
     }

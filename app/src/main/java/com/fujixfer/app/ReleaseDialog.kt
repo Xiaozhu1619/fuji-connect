@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -132,6 +133,7 @@ internal fun ReleaseDialog(activity: ComponentActivity, installed: String, close
             }
         }
     }
+    val spinner = if (c.surface.luminance() < .5f) androidx.compose.ui.graphics.Color.White else c.onSurface
     FujiDialog(
         onDismiss = dismiss,
         title = stringResource(R.string.release_check),
@@ -147,7 +149,7 @@ internal fun ReleaseDialog(activity: ComponentActivity, installed: String, close
         when {
             error != 0 -> Text(stringResource(error), color = if (error == R.string.update_allow) c.onSurfaceVariant else c.error, style = type(13, 20))
             found == null -> Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
-                LightRing(Modifier.size(21.dp))
+                LightRing(Modifier.size(21.dp), tint = spinner)
                 Text(stringResource(R.string.release_checking), Modifier.padding(start = 10.dp), color = c.onSurface, style = type(13, 20))
             }
             !found.newer -> Text(stringResource(R.string.release_latest, found.tag), color = c.onSurface, style = type(13, 20))
@@ -156,7 +158,7 @@ internal fun ReleaseDialog(activity: ComponentActivity, installed: String, close
                 val (done, total) = model.bytes
                 val fraction = if (total > 0) done.toFloat() / total else null
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
-                    LightRing(Modifier.size(36.dp), fraction)
+                    LightRing(Modifier.size(36.dp), fraction, tint = spinner)
                     val size = Formatter.formatShortFileSize(activity, done)
                     val detail = if (total > 0) "${100 * done / total}% · $size / ${Formatter.formatShortFileSize(activity, total)}" else size
                     Text(

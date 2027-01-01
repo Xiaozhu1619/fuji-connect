@@ -1,6 +1,5 @@
 package com.fujixfer.app
 
-import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.graphics.ColorUtils
 import java.net.URL
@@ -49,7 +48,7 @@ internal object ThemeCatalog {
         }
     }
 
-    fun fetch(context: Context): Result = try {
+    fun fetch(): Result = try {
         val conn = URL(URL_MAIN).openConnection() as HttpsURLConnection
         try {
             conn.instanceFollowRedirects = false
@@ -71,7 +70,7 @@ internal object ThemeCatalog {
             Result(catalog(bytes.toString(Charsets.UTF_8)), true)
         } finally { conn.disconnect() }
     } catch (e: Exception) {
-        DebugLog.detail("Frame catalog: ${e.message}")
-        Result(catalog(context.assets.open("catalog.json").bufferedReader().use { it.readText() }), false)
+        DebugLog.detail("相框目录：${e.message}")
+        Result(emptyList(), false)
     }
 }

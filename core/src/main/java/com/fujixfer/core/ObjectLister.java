@@ -2,7 +2,6 @@ package com.fujixfer.core;
 
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -61,7 +60,7 @@ final class ObjectLister {
             windowFiles = 0;
             windowNanos = 0;
             if (best == 0 || ms < bestMs * 0.85) {
-                fuji.trace(String.format(java.util.Locale.ROOT, "blocchi da %d: %.0f ms a file", batch, ms));
+                fuji.trace(String.format(java.util.Locale.ROOT, "每批 %d 个文件，平均 %.0f ms/个", batch, ms));
                 best = batch;
                 bestMs = ms;
                 if (batch < MAX) {
@@ -69,11 +68,11 @@ final class ObjectLister {
                     return;
                 }
             } else {
-                fuji.trace(String.format(java.util.Locale.ROOT, "blocchi da %d: %.0f ms a file, non meglio di %d", batch, ms, best));
+                fuji.trace(String.format(java.util.Locale.ROOT, "每批 %d 个文件，平均 %.0f ms/个，未优于每批 %d 个", batch, ms, best));
                 batch = best;
             }
             settled = true;
-            fuji.trace("dimensione blocco scelta: " + batch);
+            fuji.trace("选定批大小： " + batch);
         }
 
         /** The camera answered only the last of several queued requests (PipelineRefused). */
@@ -148,7 +147,7 @@ final class ObjectLister {
     }
 
     /**
-     * Fuji Wi-Fi has no GetObjectHandles: handles are 1..ObjectCount and each needs one GetObjectInfo round
+     * Fuji Wi-Fi uses a gallery index or sequential fallback. Each file needs one GetObjectInfo round
      * trip, which is what makes a big card slow. So: newest first (the user wants those), partial results to
      * the sink, and objects already known are not asked again when the lowest and highest known handle still
      * point at the same files (a deletion or a renumbering changes one of them, then everything is re-read).
@@ -160,17 +159,15 @@ final class ObjectLister {
         int n = handles.size();
         // Keep the first group small enough to serve visible thumbnails between batches.
         if (fuji.cardCount() == 2) batch.settled = true;
-        List<Long> order = new ArrayList<>(handles);
-        if (fuji.cardCount() == 1 && fuji.newestLast()) Collections.reverse(order);
         if (realSizes[0] == null) {
             if (fuji.isXApp()) {
                 // XApp browses its gallery with 0xD226 = 0 and switches to 2 only to import a file. Reading all the
                 // ObjectInfo in mode 2 cost the X-M5 ~250 ms each (56 ms in mode 0) and, a minute or so into the
                 // listing, it slowed down and turned its Wi-Fi off. List like XApp; downloads ask for the real size.
                 realSizes[0] = false;
-                fuji.trace("elenco come XApp: dimensioni reali solo al download");
+                fuji.trace("按 XApp 方式读取列表，下载时再获取实际大小");
             } else {
-                realSizes[0] = !fasterWithoutRealSizes(s, fuji, order);
+                realSizes[0] = !fasterWithoutRealSizes(s, fuji, handles);
             }
         }
         boolean real = realSizes[0];
@@ -189,9 +186,9 @@ final class ObjectLister {
             Pace pace = new Pace();
             long lastReport = 0; // first group reported at once: the grid appears immediately
             List<Long> todo = new ArrayList<>();
-            for (long h : order) if (!known.containsKey(h)) todo.add(h);
+            for (long h : handles) if (!known.containsKey(h)) todo.add(h);
             done = n - todo.size();
-            if (batch.batch > 1 && !todo.isEmpty()) fuji.trace("elenco a blocchi da " + batch.batch);
+            if (batch.batch > 1 && !todo.isEmpty()) fuji.trace("分批读取列表，每批 " + batch.batch);
             for (int i = 0; i < todo.size(); ) {
                 int k = Math.min(Math.max(1, batch.batch), todo.size() - i);
                 if (sink != null) promote(todo, i, k, sink.priority());
@@ -212,13 +209,13 @@ final class ObjectLister {
                         busyInARow = 0;
                         known.put(group.get(0), got);
                         long ms = (System.nanoTime() - g0) / 1_000_000;
-                        if (ms >= SLOW_MS && slowLogged++ < 8) fuji.trace("elenco: " + got.filename + " ha richiesto " + ms + " ms");
+                        if (ms >= SLOW_MS && slowLogged++ < 8) fuji.trace("列表：" + got.filename + " 耗时 " + ms + " ms");
                         pace.read(ms, fuji);
                     } catch (PtpResponseException e) {
-                        if (e.getResponseCode() == Ptp.RC_DEVICE_BUSY && fuji.cardCount() == 2
+                        if (e.getResponseCode() == Ptp.RC_DEVICE_BUSY
                                 && e.getOpcode() == Ptp.OC_GET_OBJECT_INFO) {
                             if (++busyInARow >= 3) throw e;
-                            fuji.trace("GetObjectInfo busy after retries, skipping handle " + group.get(0));
+                            fuji.trace("GetObjectInfo 多次重试后仍忙，跳过句柄 " + group.get(0));
                         } else if (e.getOpcode() != Ptp.OC_GET_OBJECT_INFO
                                 || !skipObject(fuji, group.get(0), e.getResponseCode())) throw e;
                     }
@@ -233,8 +230,8 @@ final class ObjectLister {
                 done += k;
                 if (fetched % 100 < k) {
                     long t = System.currentTimeMillis();
-                    fuji.trace("elenco: " + fetched + " letti, ultimi " + (fetched - lastFetched) + " a "
-                            + (t - lastT) / Math.max(1, fetched - lastFetched) + " ms l'uno");
+                    fuji.trace("列表：已读 " + fetched + " 个，最近 " + (fetched - lastFetched) + " 个平均 "
+                            + (t - lastT) / Math.max(1, fetched - lastFetched) + " ms/个");
                     lastT = t;
                     lastFetched = fetched;
                 }
@@ -284,12 +281,12 @@ final class ObjectLister {
             long pause = Math.min(10_000, 3_000L << Math.min(pauses, 2));
             pauses++;
             fuji.trace(String.format(java.util.Locale.ROOT,
-                    "elenco: la camera rallenta (%.0f ms a file, all'inizio %d): pausa di %d s", recent, base, pause / 1000));
+                    "列表：相机响应变慢（%.0f ms/个，初始 %d），暂停 %d 秒", recent, base, pause / 1000));
             try {
                 Thread.sleep(pause);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                throw new java.io.InterruptedIOException("interrotto");
+                throw new java.io.InterruptedIOException("已中断");
             }
             recent = base;
         }
@@ -317,8 +314,8 @@ final class ObjectLister {
     private static boolean skipObject(FujiWifi fuji, long handle, int code) {
         if (code == Ptp.RC_INVALID_OBJECT_HANDLE) return true;
         if (code != Ptp.RC_ACCESS_DENIED) return false;
-        fuji.trace("GetObjectInfo 0x200F: skipping card " + fuji.activeCard()
-                + " handle " + (handle & ~FujiWifi.SLOT_2_FLAG));
+        fuji.trace("GetObjectInfo 0x200F：跳过卡槽 " + fuji.activeCard()
+                + "，句柄 " + (handle & ~FujiWifi.SLOT_2_FLAG));
         return true;
     }
 
@@ -337,20 +334,20 @@ final class ObjectLister {
             int was = batch.batch;
             batch.failed();
             batch.refusedQueue = true;
-            fuji.trace("la camera non accoda " + was + " richieste (" + e.getMessage() + "): una alla volta");
+            fuji.trace("相机不支持排队处理 " + was + " 个请求（" + e.getMessage() + "），改为逐个请求");
             batch.batch = 1;
             return 0;
         } catch (IOException e) {
             int was = batch.batch;
             batch.failed(); // the camera did not answer several queued requests
-            fuji.trace("la camera non regge " + was + " richieste insieme (" + e.getMessage() + "): passo a " + batch.batch);
+            fuji.trace("相机无法同时处理 " + was + " 个请求（" + e.getMessage() + "），批大小调整为 " + batch.batch);
             throw e; // the session is in an unknown state: reconnect, keep what was read
         }
         for (int j = 0; j < rs.size(); j++) {
             PtpSession.Response r = rs.get(j);
             if (r.code == Ptp.RC_OK) {
                 known.put(group.get(j), PtpSession.parseObjectInfo(group.get(j), r.data));
-            } else if (r.code == Ptp.RC_DEVICE_BUSY && fuji.cardCount() == 2) {
+            } else if (r.code == Ptp.RC_DEVICE_BUSY) {
                 batch.batch = 1;
                 batch.refusedQueue = true;
                 return j; // resume at the busy object using the bounded single-read retry
@@ -390,8 +387,8 @@ final class ObjectLister {
         }
         boolean sameSizes = java.util.Arrays.equals(sizesReal, sizesPlain);
         boolean fast = sameSizes && tPlain * 2 < tReal;
-        fuji.trace("ObjectInfo: " + tReal + " ms con dimensioni reali, " + tPlain + " ms senza; dimensioni "
-                + sizesReal[0] + "/" + sizesPlain[0] + " -> " + (fast ? "elenco senza" : "elenco con") + " dimensioni reali");
+        fuji.trace("ObjectInfo：" + tReal + " ms（含实际大小），" + tPlain + " ms（不含实际大小），文件大小 "
+                + sizesReal[0] + "/" + sizesPlain[0] + " -> " + (fast ? "列表不读取" : "列表读取") + "实际大小");
         return fast;
     }
 
@@ -422,14 +419,12 @@ final class ObjectLister {
             }
             return true;
         }
-        int n = handles.size();
         long lo = Long.MAX_VALUE;
         long hi = Long.MIN_VALUE;
         for (long h : known.keySet()) {
             lo = Math.min(lo, h);
             hi = Math.max(hi, h);
         }
-        if (hi > n) return false;
         // The lowest handle is usually an old RAF, and the X-M5 takes 1.6-2.0 s to answer for those (4 Nov: handle 1,
         // at every connection; the JPEG next to it, 0.1 s). A JPEG near the bottom shows a renumbering just as well.
         long low = lo;
@@ -445,7 +440,9 @@ final class ObjectLister {
             try {
                 if (!s.getObjectInfo(h).sameFileAs(known.get(h))) return false;
             } catch (PtpResponseException e) {
-                if (e.getResponseCode() == Ptp.RC_INVALID_OBJECT_HANDLE) return false;
+                if (e.getResponseCode() == Ptp.RC_INVALID_OBJECT_HANDLE
+                        || e.getResponseCode() == Ptp.RC_DEVICE_BUSY
+                        || e.getResponseCode() == Ptp.RC_ACCESS_DENIED) return false;
                 throw e;
             }
         }

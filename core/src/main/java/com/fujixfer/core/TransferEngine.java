@@ -217,6 +217,8 @@ public final class TransferEngine {
                 List<ObjectInfo> all = ObjectLister.listAll(s, known, sink, listRealSizes, listBatch);
                 listedGeneration = generation;
                 return all;
+            } catch (CancelledException e) {
+                throw e;
             } catch (IOException e) {
                 if (e instanceof PtpResponseException
                         && ((PtpResponseException) e).getResponseCode() == Ptp.RC_DEVICE_BUSY) throw e;
@@ -404,19 +406,19 @@ public final class TransferEngine {
                 ObjectInfo now = s.getObjectInfo(cur.handle);
                 if (!now.filename.equals(info.filename)) return null;
                 if (now.size <= 0 || now.size > PREVIEW_MAX) {
-                    fuji.trace("copia S di " + info.filename + ": dimensione " + now.size + ", non usata");
+                    fuji.trace("小尺寸副本 " + info.filename + "：大小 " + now.size + "，已弃用");
                     return null;
                 }
                 byte[] d = readRange(s, cur, 0, (int) now.size, true, l);
                 if (!isJpeg(d) || !endsJpeg(d)) {
-                    fuji.trace("copia S di " + info.filename + ": " + d.length + " B non sono un JPEG intero");
+                    fuji.trace("小尺寸副本 " + info.filename + "：" + d.length + " B，JPEG 不完整");
                     return null;
                 }
                 return d;
             } catch (CancelledException e) {
                 throw e;
             } catch (PtpResponseException e) {
-                if (fuji != null) fuji.trace("copia S di " + info.filename + " rifiutata: " + e.getMessage());
+                if (fuji != null) fuji.trace("小尺寸副本 " + info.filename + " 被拒绝：" + e.getMessage());
                 return null;
             } catch (IOException e) {
                 last = e;
@@ -535,6 +537,17 @@ public final class TransferEngine {
      * Entries are null for files that could not be read. No retry, no reconnect: the caller paces the work.
      */
     public List<Exif.Info> readExif(List<ObjectInfo> group, boolean original) throws IOException {
+        return readExif(group, original, null);
+    }
+
+    /** Background GPS/orientation scan. Return only the processed prefix when foreground work arrives. */
+    public List<Exif.Info> readPhotoMetadata(List<ObjectInfo> group, java.util.function.BooleanSupplier yieldRequested)
+            throws IOException {
+        return readExif(group, true, yieldRequested);
+    }
+
+    private List<Exif.Info> readExif(List<ObjectInfo> group, boolean original,
+                                    java.util.function.BooleanSupplier yieldRequested) throws IOException {
         sizedGeneration = -1; // the gallery mode comes back after: a later download sizes again
         List<Exif.Info> out = new ArrayList<>();
         PtpSession s = session();
@@ -543,11 +556,12 @@ public final class TransferEngine {
         try {
             for (ObjectInfo info : group) {
                 if (readsStopped) throw new CancelledException();
+                if (!out.isEmpty() && yieldRequested != null && yieldRequested.getAsBoolean()) break;
                 ObjectInfo cur = locate(info);
                 if (fuji != null) s.getObjectInfo(cur.handle); // as before a download: the body expects it
                 if (readsStopped) throw new CancelledException();
                 try {
-                    out.add(exifAt(s, cur.handle));
+                    out.add(exifAt(s, cur.handle, yieldRequested != null));
                 } catch (PtpResponseException e) {
                     out.add(null); // the camera answered: this file only
                 }
@@ -573,15 +587,27 @@ public final class TransferEngine {
         return readExif(group, true);
     }
 
-    private static Exif.Info exifAt(PtpSession s, long handle) throws IOException {
+    private static Exif.Info exifAt(PtpSession s, long handle, boolean scan) throws IOException {
         java.io.ByteArrayOutputStream head = new java.io.ByteArrayOutputStream();
-        s.getPartialObject(handle, 0, EXIF_HEAD, head);
+        // Most JPEGs have IFD0 near the beginning. Only fetch more when GPS is farther in.
+        int first = scan ? 16 * 1024 : EXIF_HEAD;
+        s.getPartialObject(handle, 0, first, head);
         byte[] d = head.toByteArray();
         long[] jpg = Exif.rafJpeg(d);
-        if (jpg == null) return Exif.parse(d); // a JPEG (or the gallery copy of anything)
+        if (jpg == null) {
+            Exif.Info info = Exif.parse(d);
+            if (!scan || info.directoryComplete || d.length < first || d[0] != (byte) 0xff || d[1] != (byte) 0xd8)
+                return info;
+            s.getPartialObject(handle, first, EXIF_HEAD - first, head);
+            return Exif.parse(head.toByteArray());
+        }
         long want = Math.min(jpg[1], EXIF_HEAD);
         if (jpg[0] + want <= d.length) {
             return Exif.parse(java.util.Arrays.copyOfRange(d, (int) jpg[0], (int) (jpg[0] + want)));
+        }
+        if (scan && jpg[0] < d.length) {
+            Exif.Info embedded = Exif.parse(java.util.Arrays.copyOfRange(d, (int) jpg[0], d.length));
+            if (embedded.directoryComplete) return embedded;
         }
         head.reset();
         s.getPartialObject(handle, jpg[0], want, head);
@@ -865,6 +891,7 @@ public final class TransferEngine {
     }
 
     private void backoff(int attempt) throws IOException {
+        if (readsStopped) throw new CancelledException();
         long ms = Math.min(options.backoffMaxMs, options.backoffBaseMs << Math.min(attempt - 1, 6));
         try {
             Thread.sleep(ms);

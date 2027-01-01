@@ -1,7 +1,15 @@
 package com.fujixfer.app
 
 import android.content.Intent
+import android.content.Context.MODE_PRIVATE
+import androidx.activity.ComponentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -28,8 +36,10 @@ import kotlinx.coroutines.withContext
 
 private enum class SettingsPage { Folder, Battery }
 
-class SettingsActivity : ToolActivity(), TransferState.Listener {
-    private val installedVersion by lazy { packageManager.getPackageInfo(packageName, 0).versionName.orEmpty() }
+internal class SettingsTab(private val host: ComponentActivity) : TransferState.Listener {
+    private val installedVersion by lazy { host.packageManager.getPackageInfo(host.packageName, 0).versionName.orEmpty() }
+    private var appDialog by mutableStateOf<AppDialog?>(null)
+    private var intervalPicker by mutableStateOf(false)
     private var languagePicker by mutableStateOf(false)
     private var appearancePicker by mutableStateOf(false)
     private var settingsTick by mutableIntStateOf(0)
@@ -37,23 +47,27 @@ class SettingsActivity : ToolActivity(), TransferState.Listener {
     private var shownPage by mutableStateOf<SettingsPage?>(null)
     private var frameStyleOpen by mutableStateOf(false)
     private var savedDataBytes by mutableStateOf<Long?>(null)
-    private val prefs by lazy { getSharedPreferences("fuji", MODE_PRIVATE) }
-
-    override fun onStart() {
-        super.onStart()
-        TransferState.add(this)
-        onChanged()
-        refreshSize()
-    }
-
-    override fun onStop() {
-        TransferState.remove(this)
-        super.onStop()
-    }
+    private val prefs by lazy { host.getSharedPreferences("fuji", MODE_PRIVATE) }
 
     override fun onChanged() { settingsTick++ }
 
-    @Composable override fun Content() {
+    @Composable
+    fun Content(appearance: Appearance, onAppearance: (Appearance) -> Unit,
+                onPair: () -> Unit) = with(host) {
+        DisposableEffect(host) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_START) {
+                    onChanged()
+                    refreshSize()
+                }
+            }
+            lifecycle.addObserver(observer)
+            TransferState.add(this@SettingsTab)
+            onDispose {
+                TransferState.remove(this@SettingsTab)
+                lifecycle.removeObserver(observer)
+            }
+        }
         var checkRelease by rememberSaveable { mutableStateOf(false) }
         var editingName by rememberSaveable { mutableStateOf(false) }
         val openPage: (SettingsPage?) -> Unit = { next ->
@@ -64,10 +78,44 @@ class SettingsActivity : ToolActivity(), TransferState.Listener {
         BackHandler(enabled = page != null) {
             openPage(null)
         }
-        val groups = settingsGroups(settingsTick, prefs.getBoolean("keepAwake", true),
-            editName = { editingName = true }, check = { checkRelease = true }, openPage = openPage)
+        val access = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            if (LocationSyncService.granted(host)) LocationSyncService.enable(host)
+            else android.widget.Toast.makeText(host, R.string.geo_denied, android.widget.Toast.LENGTH_LONG).show()
+            onChanged()
+        }
+        val sync: (Boolean) -> Unit = { enable ->
+            if (!enable) {
+                LocationSyncService.disable(host)
+                onChanged()
+            } else {
+                appDialog = AppDialog.Confirm(getString(R.string.geo_title), getString(R.string.geo_confirm),
+                    getString(R.string.geo_enable), getString(R.string.cancel), onConfirm = {
+                        if (LocationSyncService.granted(host)) {
+                            LocationSyncService.enable(host)
+                            onChanged()
+                        } else access.launch(LocationSyncService.permissions())
+                    })
+            }
+        }
+        if (intervalPicker) FujiDialog(onDismiss = { intervalPicker = false },
+            title = getString(R.string.geo_interval), dismissText = getString(R.string.cancel)) {
+            val dismiss = LocalFujiDismiss.current
+            Column(Modifier.selectableGroup()) {
+                LocationSyncService.intervals.forEach { seconds ->
+                    FujiOptionRow(getString(R.string.geo_seconds, seconds), seconds == LocationSyncService.seconds(host)) {
+                        dismiss {
+                            intervalPicker = false
+                            prefs.edit().putInt(LocationSyncService.INTERVAL, seconds).apply()
+                            onChanged()
+                        }
+                    }
+                }
+            }
+        }
+        val groups = settingsGroups(settingsTick, appearance, prefs.getBoolean("keepAwake", true),
+            editName = { editingName = true }, check = { checkRelease = true }, openPage = openPage, onPair = onPair, sync = sync)
         Box(Modifier.fillMaxSize()) {
-            SettingsScreen(groups, onBack = { finish() })
+            SettingsScreen(groups)
             // Scrim and a full-height paper page that rises with the connection-sheet motion.
             AnimatedVisibility(
                 visible = page != null,
@@ -105,9 +153,10 @@ class SettingsActivity : ToolActivity(), TransferState.Listener {
         if (languagePicker) AppLanguage.Picker(this) { languagePicker = false }
         if (appearancePicker) AppearancePicker(appearance, { appearancePicker = false }) { choice ->
             appearancePicker = false
-            appearance = choice
-            choice.save(this)
+            choice.save(host)
+            onAppearance(choice)
         }
+        AppDialogs(appDialog) { appDialog = null }
     }
 
     private fun setFrameOption(key: String, enabled: Boolean) {
@@ -117,7 +166,7 @@ class SettingsActivity : ToolActivity(), TransferState.Listener {
         onChanged()
     }
 
-    private fun frameSettings(): SettingGroup {
+    private fun ComponentActivity.frameSettings(): SettingGroup {
         val enabled = prefs.getBoolean(AutoFrame.ENABLED, false)
         val overwrite = prefs.getBoolean(AutoFrame.OVERWRITE, false)
         val style = AutoFrame.style(prefs)
@@ -126,8 +175,8 @@ class SettingsActivity : ToolActivity(), TransferState.Listener {
                 switch = enabled, onSwitch = { setFrameOption(AutoFrame.ENABLED, it) }))
             if (enabled) {
                 add(SettingRow(R.drawable.ic_appearance, getString(R.string.frame_style),
-                    if (style.plain) style.theme.label(this@SettingsActivity) + " · " + getString(R.string.frame_plain)
-                    else listOf(style.theme.label(this@SettingsActivity), style.info.text, getString(style.info.detail.label))
+                    if (style.plain) style.theme.label(host) + " · " + getString(R.string.frame_plain)
+                    else listOf(style.theme.label(host), style.info.text, getString(style.info.detail.label))
                         .filter { it.isNotBlank() }.joinToString(" · "),
                     onClick = { frameStyleOpen = true }))
                 add(SettingRow(R.drawable.ic_photos, getString(R.string.frame_replace),
@@ -141,7 +190,7 @@ class SettingsActivity : ToolActivity(), TransferState.Listener {
                     }))
             }
             add(SettingRow(R.drawable.ic_frame, getString(R.string.frame_manage),
-                onClick = { startActivity(Intent(this@SettingsActivity, FrameThemeActivity::class.java)) }))
+                onClick = { startActivity(Intent(host, FrameThemeActivity::class.java)) }))
         })
     }
 
@@ -150,7 +199,7 @@ class SettingsActivity : ToolActivity(), TransferState.Listener {
         onChanged()
     }
 
-    private fun batteryAllow() {
+    private fun ComponentActivity.batteryAllow() {
         page = null
         try {
             @android.annotation.SuppressLint("BatteryLife")
@@ -158,25 +207,25 @@ class SettingsActivity : ToolActivity(), TransferState.Listener {
                 android.net.Uri.parse("package:$packageName"))
             startActivity(i)
         } catch (e: android.content.ActivityNotFoundException) {
-            DebugLog.add("richiesta di esclusione dall'ottimizzazione batteria non disponibile su questo telefono")
+            DebugLog.add("此手机不支持申请忽略电池优化")
         }
     }
 
     private fun refreshSize() {
-        lifecycleScope.launch {
-            savedDataBytes = withContext(Dispatchers.IO) { savedDataSize() }
+        host.lifecycleScope.launch {
+            savedDataBytes = withContext(Dispatchers.IO) { host.savedDataSize() }
         }
     }
 
     /** The listings, thumbnails and previews the app keeps, in bytes. */
-    private fun savedDataSize(): Long {
+    private fun ComponentActivity.savedDataSize(): Long {
         fun size(f: java.io.File): Long = if (f.isDirectory) f.listFiles()?.sumOf { size(it) } ?: 0L else f.length()
         val listings = filesDir.listFiles { f -> f.name.startsWith("listing-") }?.sumOf { it.length() } ?: 0L
-        return listings + size(java.io.File(cacheDir, "thumbs")) + size(java.io.File(cacheDir, "preview")) +
+        return listings + getDatabasePath("meta.db").length() + size(java.io.File(cacheDir, "thumbs")) + size(java.io.File(cacheDir, "preview")) +
             size(java.io.File(cacheDir, "usb-preview")) + size(java.io.File(cacheDir, "usb-view"))
     }
 
-    private fun confirmClearSaved() {
+    private fun ComponentActivity.confirmClearSaved() {
         appDialog = AppDialog.Confirm(
             title = getString(R.string.dlg_clear_saved_title),
             message = getString(R.string.dlg_clear_saved_body),
@@ -185,6 +234,10 @@ class SettingsActivity : ToolActivity(), TransferState.Listener {
             onConfirm = clear@{
                 if (TransferState.connected || TransferState.busy) return@clear
                 filesDir.listFiles { f -> f.name.startsWith("listing-") }?.forEach { it.delete() }
+                MetaStore(this).use { it.writableDatabase.delete("meta", null, null) }
+                getSharedPreferences("footprint-regions", MODE_PRIVATE).edit().clear().apply()
+                TransferState.meta.clear()
+                TransferState.metaVersion++
                 java.io.File(cacheDir, "thumbs").listFiles()?.forEach { it.delete() }
                 java.io.File(cacheDir, "preview").listFiles()?.forEach { it.delete() }
                 java.io.File(cacheDir, "usb-preview").listFiles()?.forEach { it.delete() }
@@ -193,7 +246,7 @@ class SettingsActivity : ToolActivity(), TransferState.Listener {
                     folder.delete()
                 }
 
-                DebugLog.add("elenco e miniature salvati cancellati")
+                DebugLog.add("已清除相册列表和缩略图缓存")
                 refreshSize()
                 onChanged()
             },
@@ -201,11 +254,13 @@ class SettingsActivity : ToolActivity(), TransferState.Listener {
     }
 
     /** The rows of "Impostazioni"; [tick] and [awake] are read so the screen follows changes. */
-    private fun settingsGroups(@Suppress("UNUSED_PARAMETER") tick: Int, awake: Boolean,
-                               editName: () -> Unit, check: () -> Unit, openPage: (SettingsPage?) -> Unit): List<SettingGroup> {
+    private fun ComponentActivity.settingsGroups(@Suppress("UNUSED_PARAMETER") tick: Int, appearance: Appearance, awake: Boolean,
+                               editName: () -> Unit, check: () -> Unit, openPage: (SettingsPage?) -> Unit, onPair: () -> Unit, sync: (Boolean) -> Unit): List<SettingGroup> {
         val st = TransferState
         val idle = !st.connected && !st.busy
         val paired = pairing()
+        val syncStatus = LocationSyncService.status
+        val syncing = LocationSyncService.enabled(this)
         val pm = getSystemService(android.os.PowerManager::class.java)
         val unlimited = pm.isIgnoringBatteryOptimizations(packageName)
         return listOf(
@@ -229,10 +284,18 @@ class SettingsActivity : ToolActivity(), TransferState.Listener {
                     getString(if (paired != null) R.string.set_paired_sub else R.string.set_no_camera_sub),
                     button = if (paired != null) getString(R.string.forget) else "", onButton = { appDialog = forgetCameraDialog { settingsTick++ } }, enabled = idle || paired == null,
                 ),
-                SettingRow(R.drawable.ic_plus, getString(R.string.pair_new_camera), onClick = {
-                    setResult(RESULT_OK)
-                    finish()
-                }, enabled = idle),
+                SettingRow(R.drawable.ic_plus, getString(R.string.pair_new_camera), onClick = onPair, enabled = idle),
+            )),
+            SettingGroup(getString(R.string.geo_title), listOf(
+                SettingRow(R.drawable.ic_map, getString(R.string.geo_switch),
+                    getString(when {
+                        paired == null -> R.string.geo_no_pair
+                        syncStatus != 0 -> syncStatus
+                        else -> R.string.geo_hint
+                    }), switch = syncing, onSwitch = sync, enabled = paired != null || syncing),
+                SettingRow(R.drawable.ic_clock, getString(R.string.geo_interval),
+                    getString(R.string.geo_seconds, LocationSyncService.seconds(this)),
+                    onClick = { intervalPicker = true }),
             )),
             frameSettings(),
             SettingGroup(getString(R.string.download_title), listOf(
@@ -249,7 +312,7 @@ class SettingsActivity : ToolActivity(), TransferState.Listener {
                             try {
                                 startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
                             } catch (e: android.content.ActivityNotFoundException) {
-                                DebugLog.add("impostazioni batteria non disponibili")
+                                DebugLog.add("无法打开电池设置")
                             }
                         } else {
                             openPage(SettingsPage.Battery)

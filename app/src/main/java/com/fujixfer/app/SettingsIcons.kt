@@ -18,6 +18,11 @@ import androidx.compose.ui.unit.dp
 internal fun SettingLineIcon(resource: Int, tint: Color) {
     val image = remember(resource) {
         when (resource) {
+            R.drawable.ic_map -> lineIcon(
+                "M12 21s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12z",
+                "M9.5 9a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0",
+            )
+            R.drawable.ic_clock -> lineIcon("M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18", "M12 6.5V12l4 2.5")
             R.drawable.ic_appearance -> lineIcon(
                 "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18",
                 "M12 3v18 M12 7a5 5 0 0 1 0 10",

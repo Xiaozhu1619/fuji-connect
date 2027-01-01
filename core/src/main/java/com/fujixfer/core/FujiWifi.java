@@ -79,7 +79,7 @@ public final class FujiWifi {
         public int settleMs = 50;
         /** True when the camera's Wi-Fi was started over Bluetooth (XApp hand-off), false for the camera menu. */
         public boolean bluetoothHandoff = true;
-        /** How long to wait for CameraState to leave "waiting for access". */
+        /** How long to wait for CameraState to leave "正在等待相机授权". */
         public int accessWaitMs = 60000;
         public int eventPollMs = 100;
         /** The camera may show a dialog before it answers the ClientState change (fudge waits 255 s). */
@@ -159,18 +159,33 @@ public final class FujiWifi {
 
     private void run() throws IOException {
         sleep(o.settleMs);
-        s.openSession(false);
-        p.trace("OpenSession ok");
+        boolean resumed = s.beginSession();
+        p.trace(resumed ? "相机保留了上次的会话" : "OpenSession 成功");
 
         boolean events = pollEvents();
-        if (!events) p.trace("lista eventi 0xD212 non disponibile");
+        // A retained X-T5 session may have already delivered its initial D212 event.
+        // Never reset a session that is explicitly awaiting camera-side approval.
+        if (resumed && events && cameraState == -1) {
+            long current = prop(DPC_CAMERA_STATE);
+            if (current == STATE_REMOTE_ACCESS || current == STATE_WAIT_FOR_ACCESS) {
+                cameraState = (int) current;
+                numObjects = (int) prop(DPC_OBJECT_COUNT);
+            } else {
+                p.trace("旧会话没有初始状态，关闭后重新建立一次");
+                s.closeSession();
+                sleep(200);
+                if (s.beginSession()) throw new IOException("相机未释放旧会话，请断开相机无线连接后重试");
+                events = pollEvents();
+            }
+        }
+        if (!events) p.trace("事件列表 0xD212 不可用");
         if (events && waitingForAccess()) {
             long start = System.currentTimeMillis();
             boolean told = false;
             while (waitingForAccess()) {
                 long elapsed = System.currentTimeMillis() - start;
                 if (elapsed > o.accessWaitMs) {
-                    throw new IOException("La camera non ha dato accesso alle foto (stato " + cameraState + ")");
+                    throw new IOException("相机未允许访问照片（状态 " + cameraState + ")");
                 }
                 if (!told && elapsed >= 1500) {
                     told = true;
@@ -180,15 +195,15 @@ public final class FujiWifi {
                 if (!pollEvents()) break;
             }
         }
-        p.trace("stato camera 0x" + Integer.toHexString(cameraState) + ", oggetti " + numObjects);
+        p.trace("相机状态 0x" + Integer.toHexString(cameraState) + "，对象数 " + numObjects);
 
         getObjectVersion = prop(DPC_GET_OBJECT_VERSION);
         remoteGetObjectVersion = prop(DPC_REMOTE_GET_OBJECT_VERSION);
         imageGetVersion = prop(DPC_IMAGE_GET_VERSION);
         remoteVersion = prop(DPC_REMOTE_VERSION);
         xapp = o.bluetoothHandoff && remoteVersion >= REMOTE_VERSION_XAPP_MIN;
-        p.trace(String.format("versioni DF22=%s DF25=%s DF21=%s DF24=%s → modo %s", hex(getObjectVersion),
-                hex(remoteGetObjectVersion), hex(imageGetVersion), hex(remoteVersion), xapp ? "XApp" : "classico"));
+        p.trace(String.format("版本 DF22=%s DF25=%s DF21=%s DF24=%s → 模式 %s", hex(getObjectVersion),
+                hex(remoteGetObjectVersion), hex(imageGetVersion), hex(remoteVersion), xapp ? "XApp" : "传统"));
 
         clientMode = chooseMode();
         p.trace("ClientState 0xDF01 <- " + clientMode);
@@ -200,7 +215,7 @@ public final class FujiWifi {
         }
         pollEvents();
 
-        if (xapp) configureXappGallery(true);
+        if (xapp) configureXappGallery(GalleryEntry.OPEN);
         if (cameraState == STATE_MULTIPLE_TRANSFER) return;
         if (!xapp) {
             configureVersion();
@@ -209,7 +224,7 @@ public final class FujiWifi {
                 configureRemoteGallery();
             }
         }
-        p.trace("sessione pronta, oggetti " + numObjects);
+        p.trace("会话就绪，对象数 " + numObjects);
     }
 
     private boolean waitingForAccess() {
@@ -228,11 +243,13 @@ public final class FujiWifi {
     }
 
     /** fudge's fuji_xapp_config_gallery: what XApp sends when it opens the gallery. */
-    private void configureXappGallery(boolean firstOpen) throws IOException {
+    private enum GalleryEntry { OPEN, CARD, LIVE }
+
+    private void configureXappGallery(GalleryEntry entry) throws IOException {
         dateGroups.clear();
         importHandles.clear();
-        // DF28 is negotiated once per session. Repeating it after D244 stalls the X-T5.
-        if (firstOpen) {
+        // Negotiate DF28 on entry to gallery mode. Repeating it after D244 stalls the X-T5.
+        if (entry == GalleryEntry.OPEN) {
             photoViewExVersion = prop(DPC_PHOTO_VIEW_EX_VERSION);
             if (photoViewExVersion >= 0) quiet(() -> s.setProp32(DPC_PHOTO_VIEW_EX_VERSION, photoViewExVersion));
         }
@@ -246,14 +263,14 @@ public final class FujiWifi {
             if (folders != Ptp.RC_DEVICE_BUSY && folders != Ptp.RC_GENERAL_ERROR) break;
             sleep(500);
         }
-        if (cardCount == 2 && (folders == Ptp.RC_DEVICE_BUSY || folders == Ptp.RC_GENERAL_ERROR))
+        if ((entry == GalleryEntry.LIVE || cardCount == 2) && (folders == Ptp.RC_DEVICE_BUSY || folders == Ptp.RC_GENERAL_ERROR))
             throw new PtpResponseException(Ptp.OC_FUJI_GET_IMPORT_FOLDERS, folders);
         traceRc("0x9050", folders);
         prop(DPC_UNKNOWN_D22B);
         readDateGroups();
         long importCount = prop(DPC_IMPORT_OBJECT_COUNT);
         traceImportHandles(importCount);
-        p.trace("galleria XApp configurata (DF28=" + hex(photoViewExVersion) + ")");
+        p.trace("XApp 相册配置完成 (DF28=" + hex(photoViewExVersion) + ")");
     }
 
     /** One day of the card as 0x9053 reports it: the date string the camera sends and how many files. */
@@ -291,7 +308,7 @@ public final class FujiWifi {
         cardObjects[activeCard] = (int) count;
         cardHandles[activeCard] = new ArrayList<>(importHandles);
         cardDays[activeCard] = new ArrayList<>(dateGroups);
-        p.trace("card " + activeCard + ": " + count + " objects, " + importHandles.size() + " gallery handles");
+        p.trace("卡槽 " + activeCard + "：" + count + " 个对象，" + importHandles.size() + " 个相册句柄");
     }
 
     private void detectCards() throws IOException {
@@ -299,7 +316,7 @@ public final class FujiWifi {
         try {
             value = (int) s.getPropInt(DPC_CARD_SLOT);
         } catch (PtpResponseException e) {
-            p.trace("card selector unavailable: " + e.getMessage());
+            p.trace("无法选择卡槽：" + e.getMessage());
             return;
         }
         if (value != 1 && value != 2) return;
@@ -324,7 +341,7 @@ public final class FujiWifi {
         try {
             changeCard(card);
         } catch (IOException e) {
-            p.trace("card switch failed: " + e.getMessage());
+            p.trace("卡槽切换失败：" + e.getMessage());
             p.cardSwitchFailed(e);
             throw e;
         }
@@ -335,7 +352,7 @@ public final class FujiWifi {
         // successful return to gallery mode and confirmation of the old card first.
         // Keep sizeMode: the caller may need originals again on the destination card.
         if (partialRead) {
-            p.trace("return to gallery after partial read, card " + activeCard + " -> " + card);
+            p.trace("分段读取后返回相册，卡槽 " + activeCard + " -> " + card);
             s.setProp16(DPC_COMPRESS_SMALL, 0);
             if (s.getPropInt(DPC_CARD_SLOT) != activeCard) throw new IOException("Camera slot changed unexpectedly");
             partialRead = false;
@@ -343,12 +360,12 @@ public final class FujiWifi {
         s.setProp8(DPC_CARD_SLOT, card);
         activeCard = card;
         // The 9054/9055 probes in configureXappGallery must precede the 9050 index wait.
-        if (xapp) configureXappGallery(false);
+        if (xapp) configureXappGallery(GalleryEntry.CARD);
         else pollEvents();
         rememberCard();
         if (sizeMode == 2) beginRealSizes();
         else if (sizeMode == 1) beginSmallCopies();
-        p.trace("card slot -> " + card);
+        p.trace("卡槽 →" + card);
     }
 
     /**
@@ -368,7 +385,7 @@ public final class FujiWifi {
             }
             List<DateGroup> g = parseDateGroups(d);
             if (g == null) {
-                p.trace("0x9053: risposta non decodificata, " + d.length + " byte: " + hexHead(d, 64));
+                p.trace("0x9053：无法解码响应，" + d.length + " 字节：" + hexHead(d, 64));
                 return;
             }
             dateGroups.addAll(g);
@@ -378,10 +395,10 @@ public final class FujiWifi {
                 sum += g.get(i).count;
                 if (i < 5) sb.append(i == 0 ? "" : ", ").append(g.get(i).date).append(" ×").append(g.get(i).count);
             }
-            p.trace("file per giorno (0x9053): " + g.size() + " giorni, " + sum + " file; " + sb
-                    + (g.size() > 5 ? ", …" : "") + " · inizio risposta " + hexHead(d, 24));
+            p.trace("每日文件数 (0x9053)：" + g.size() + " 天，" + sum + " 个文件；" + sb
+                    + (g.size() > 5 ? ", …" : "") + " · 响应开头 " + hexHead(d, 24));
         } catch (IOException e) {
-            p.trace("0x9053 non riuscito: " + e.getMessage());
+            p.trace("0x9053 失败：" + e.getMessage());
         }
     }
 
@@ -441,10 +458,10 @@ public final class FujiWifi {
             byte[] v = s.getPropValue(DPC_IMPORT_OBJECT_HANDLES);
             List<Long> h = parseHandleArray(v);
             if (h != null) importHandles.addAll(h);
-            p.trace("0xD620 = " + count + ", 0xD621: " + (h == null ? v.length + " byte non decodificati " + hexHead(v, 32)
-                    : h.size() + " file in ordine di galleria, primi " + h.subList(0, Math.min(6, h.size()))));
+            p.trace("0xD620 = " + count + ", 0xD621: " + (h == null ? v.length + " 字节未解码 " + hexHead(v, 32)
+                    : h.size() + " 个文件，按相册顺序，前几个为 " + h.subList(0, Math.min(6, h.size()))));
         } catch (IOException e) {
-            p.trace("0xD621 non letto: " + e.getMessage());
+            p.trace("0xD621 读取失败：" + e.getMessage());
         }
     }
 
@@ -528,7 +545,7 @@ public final class FujiWifi {
         }
     }
 
-    /** Dual-card galleries use the camera's per-card order. ObjectCount is not the largest handle. */
+    /** Use gallery order when available. ObjectCount is not the largest handle, even on single-card bodies. */
     public List<Long> handles() throws IOException {
         if (cardCount == 2) {
             List<Long> out = new ArrayList<>(cardObjects[1] + cardObjects[2]);
@@ -551,8 +568,20 @@ public final class FujiWifi {
             n = v < 0 ? 0 : (int) v;
             numObjects = n;
         }
+        if (n > 0 && !importHandles.isEmpty()) {
+            if (importHandles.size() != n) {
+                importHandles.clear();
+                traceImportHandles(n);
+            }
+            if (importHandles.size() == n && new java.util.HashSet<>(importHandles).size() == n
+                    && importHandles.stream().allMatch(id -> id > 0 && id < SLOT_2_FLAG)) {
+                return new ArrayList<>(importHandles);
+            }
+            p.trace("相册句柄不完整或无效，按对象数读取");
+            importHandles.clear();
+        }
         List<Long> out = new ArrayList<>(n);
-        for (int i = 1; i <= n; i++) out.add((long) i);
+        for (int i = 1; i <= n; i++) out.add(newestLast() ? n + 1L - i : i);
         return out;
     }
 
@@ -605,6 +634,40 @@ public final class FujiWifi {
         sizeMode = 0;
         if (xapp) quiet(() -> s.setProp16(DPC_COMPRESS_SMALL, 0));
         else quiet(() -> s.setProp16(DPC_CORRECT_FILE_SIZE, 0));
+    }
+
+    /** Called only on the serial PTP worker, after gallery reads have finished. */
+    public FujiLiveView liveView() throws IOException {
+        if (!xapp) throw new IOException("实时图传需要通过蓝牙建立的 Wi-Fi 连接");
+        return new FujiLiveView(s, link, o.eventPort, o.liveViewPort);
+    }
+
+    void restoreLiveGallery() throws IOException {
+        pollEvents();
+        p.trace("图传已停止，重新协商相册版本 DF28");
+        if (photoViewExVersion >= 0) {
+            for (int i = 0; ; i++) {
+                try {
+                    long version = PtpSession.parsePropInt(s.getPropValue(DPC_PHOTO_VIEW_EX_VERSION));
+                    if (version < 0 || version == 0xFFFFFFFFL) throw new IOException("相册版本无效");
+                    s.setProp32(DPC_PHOTO_VIEW_EX_VERSION, version);
+                    photoViewExVersion = version;
+                    break;
+                } catch (PtpResponseException e) {
+                    if (i >= 5 || (e.getResponseCode() != Ptp.RC_DEVICE_BUSY
+                            && e.getResponseCode() != Ptp.RC_GENERAL_ERROR)) throw e;
+                    sleep(250);
+                }
+            }
+        }
+        configureXappGallery(GalleryEntry.LIVE);
+        sizeMode = 0;
+        partialRead = false;
+        if (cardCount == 2) {
+            int slot = (int) s.getPropInt(DPC_CARD_SLOT);
+            if (slot == 1 || slot == 2) activeCard = slot;
+            rememberCard();
+        }
     }
 
     /** True when the session runs like XApp (ClientState 20, Wi-Fi started over Bluetooth). */
@@ -663,7 +726,7 @@ public final class FujiWifi {
         try {
             c.run();
         } catch (PtpResponseException e) {
-            p.trace("ignorato: " + e.getMessage());
+            p.trace("已忽略：" + e.getMessage());
         }
     }
 

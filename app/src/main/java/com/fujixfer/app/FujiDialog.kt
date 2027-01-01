@@ -3,7 +3,7 @@ package com.fujixfer.app
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -36,10 +36,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,12 +49,31 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 /** Shared optical motion: the same fast-ease curve as the connection sheet. */
 internal val OpticalEnter = CubicBezierEasing(.22f, 1f, .36f, 1f)
 internal val OpticalExit = CubicBezierEasing(.4f, 0f, 1f, 1f)
+
+/** Finish the actual exit before dispatching an action, including when animation scale is zero. */
+private class PanelMotion(private val scope: CoroutineScope, private val exitMs: Int) {
+    val progress = Animatable(0f)
+    private var closing = false
+
+    suspend fun enter(ms: Int) {
+        if (!closing) progress.animateTo(1f, tween(ms, easing = OpticalEnter))
+    }
+
+    fun dismiss(after: () -> Unit) {
+        if (closing) return
+        closing = true
+        scope.launch {
+            progress.animateTo(0f, tween(exitMs, easing = OpticalExit))
+            after()
+        }
+    }
+}
 
 /** Lets a choice row inside [FujiDialog] play the exit motion before applying its action. */
 internal val LocalFujiDismiss = staticCompositionLocalOf<((() -> Unit)?) -> Unit> { {} }
@@ -79,23 +96,10 @@ internal fun FujiDialog(
 ) {
     val c = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
-    var visible by remember { mutableStateOf(false) }
-    var closing by remember { mutableStateOf(false) }
-    val anim by animateFloatAsState(
-        if (visible) 1f else 0f,
-        tween(if (visible) 280 else 190, easing = if (visible) OpticalEnter else OpticalExit),
-        label = "fujiDialog",
-    )
-    LaunchedEffect(Unit) { visible = true }
-    fun dismiss(after: (() -> Unit)? = null) {
-        if (closing) return
-        closing = true
-        visible = false
-        scope.launch {
-            delay(200)
-            if (after != null) after() else onDismiss()
-        }
-    }
+    val motion = remember { PanelMotion(scope, exitMs = 170) }
+    val anim by motion.progress.asState()
+    LaunchedEffect(motion) { motion.enter(260) }
+    fun dismiss(after: (() -> Unit)? = null) = motion.dismiss(after ?: onDismiss)
     fun close() = dismiss()
     Dialog(
         onDismissRequest = { close() },
@@ -184,35 +188,22 @@ internal fun FujiBottomSheet(
     content: @Composable (dismiss: (after: (() -> Unit)?) -> Unit) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var visible by remember { mutableStateOf(false) }
-    var closing by remember { mutableStateOf(false) }
-    val scrim by animateFloatAsState(if (visible) 1f else 0f, tween(240), label = "sheetScrim")
-    LaunchedEffect(Unit) { visible = true }
-    fun dismiss(after: (() -> Unit)? = null) {
-        if (closing) return
-        closing = true
-        visible = false
-        scope.launch {
-            delay(270)
-            if (after != null) after() else onDismiss()
-        }
-    }
-    BackHandler(enabled = visible) { dismiss() }
+    val motion = remember { PanelMotion(scope, exitMs = 220) }
+    LaunchedEffect(motion) { motion.enter(330) }
+    BackHandler { motion.dismiss(onDismiss) }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-        AnimatedVisibility(visible = visible, enter = fadeIn(tween(240)), exit = fadeOut(tween(200))) {
-            Box(
-                Modifier.fillMaxSize().background(Color.Black.copy(alpha = .34f * scrim))
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { dismiss() },
-            )
-        }
-        AnimatedVisibility(
-            visible = visible,
-            enter = slideInVertically(tween(420, easing = OpticalEnter)) { it } + fadeIn(tween(140)),
-            exit = slideOutVertically(tween(260, easing = OpticalExit)) { it } + fadeOut(tween(140)),
+        Box(
+            Modifier.fillMaxSize().graphicsLayer { alpha = motion.progress.value }
+                .background(Color.Black.copy(alpha = .34f))
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                    motion.dismiss(onDismiss)
+                },
+        )
+        Box(
+            Modifier.graphicsLayer { translationY = size.height * (1f - motion.progress.value) }
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
         ) {
-            Box(Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}) {
-                content { after -> dismiss(after) }
-            }
+            content { after -> motion.dismiss(after ?: onDismiss) }
         }
     }
 }
@@ -223,7 +214,7 @@ internal fun SlideUpPage(visible: Boolean, modifier: Modifier = Modifier, conten
     AnimatedVisibility(
         visible = visible,
         modifier = modifier,
-        enter = slideInVertically(tween(420, easing = OpticalEnter)) { it } + fadeIn(tween(140)),
-        exit = slideOutVertically(tween(260, easing = OpticalExit)) { it } + fadeOut(tween(140)),
+        enter = slideInVertically(tween(330, easing = OpticalEnter)) { it } + fadeIn(tween(140)),
+        exit = slideOutVertically(tween(220, easing = OpticalExit)) { it } + fadeOut(tween(200)),
     ) { content() }
 }
