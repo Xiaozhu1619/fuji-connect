@@ -48,11 +48,7 @@
     <string name="camera_usb">USB 相机</string>
     <string name="browse_saved">先浏览已缓存的相册</string>
     <string name="cancel">取消</string>
-    <string name="camera_join_title">连接到相机 Wi-Fi？</string>
-    <string name="camera_join_action">连接</string>
     <string name="camera_current_wifi">手机当前连接的 Wi-Fi</string>
-    <string name="camera_join_info">请核对相机网络名称。如果系统弹出设备选择框，请再点“连接”。</string>
-    <string name="camera_join_open">相机未提供密码，手机可能提示网络不安全。请核对热点名称，仅在确认是自己的相机时连接。</string>
     <string-array name="wifi_failures">
         <item>手机无法加入相机热点。请靠近相机后重试。</item>
         <item>相机网络验证失败。请核对相机 Wi-Fi 密码后重试。</item>
@@ -295,6 +291,7 @@
     <string name="ex_usb_mass_storage">手机只识别到 USB 存储设备。请在相机上选择支持 PTP 的连接模式。</string>
     <string name="ex_usb_missing">未找到 USB 设备</string>
     <string name="ex_wifi_lost">相机 Wi-Fi 已断开</string>
+    <string name="ex_wifi_loop">相机 Wi-Fi 反复断开，无法保持连接。请靠近相机后重试。</string>
     <string name="ex_wifi_timeout">加入相机网络超时</string>
     <string name="files_header">文件</string>
     <string name="film_mono">黑白</string>

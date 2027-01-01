@@ -14,8 +14,8 @@ android {
         applicationId = "com.fujisuper.transfer"
         minSdk = 29
         targetSdk = 35
-        versionCode = 83
-        versionName = "1.4.0"
+        versionCode = 86
+        versionName = "1.4.1"
         // Only the phone's ABI: MapLibre and the FFmpeg of NextLib ship native code for 4 ABIs each.
         ndk { abiFilters += listOf("arm64-v8a") }
     }
@@ -26,7 +26,7 @@ android {
     signingConfigs {
         getByName("debug") {
             val keyFile = System.getenv("ANDROID_KEYSTORE")?.takeIf { it.isNotBlank() }?.let(::file)
-                ?: rootProject.file("../fujisuper.jks")
+                ?: rootProject.file("keystore/fujisuper.jks")
             if (keyFile.isFile) {
                 storeFile = keyFile
                 storePassword = System.getenv("ANDROID_STORE_PASS") ?: "android"

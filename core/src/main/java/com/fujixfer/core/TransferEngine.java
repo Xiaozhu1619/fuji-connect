@@ -56,6 +56,14 @@ public final class TransferEngine {
         }
     }
 
+    /** An error that retrying cannot fix (for example the camera Wi-Fi keeps dropping). */
+    public static final class FatalConnectionException extends IOException {
+        private static final long serialVersionUID = 1L;
+        public FatalConnectionException(String message) {
+            super(message);
+        }
+    }
+
     private final Connector connector;
     private final Options options;
     private volatile PtpSession session;
@@ -220,6 +228,7 @@ public final class TransferEngine {
             } catch (CancelledException e) {
                 throw e;
             } catch (IOException e) {
+                if (e instanceof FatalConnectionException) throw e;
                 if (e instanceof PtpResponseException
                         && ((PtpResponseException) e).getResponseCode() == Ptp.RC_DEVICE_BUSY) throw e;
                 last = e; // `known` keeps what was read: the retry continues from there

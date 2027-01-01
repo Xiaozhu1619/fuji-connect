@@ -183,7 +183,6 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
     private val dimRunnable = Runnable { if (awakeArmed) applyDim(true) }
     /** A confirmation, over everything (null = none). */
     private var appDialog by mutableStateOf<AppDialog?>(null)
-    private var wifiPrompt by mutableStateOf<TransferState.WifiPrompt?>(null)
 
     /** The user went back to the gallery: downloads go on, a strip (and the notification) bring them back. */
     private var downloadsHidden = false
@@ -959,20 +958,6 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
             )
         }
         AppDialogs(appDialog) { appDialog = null }
-        wifiPrompt?.let { prompt ->
-            FujiDialog(
-                title = getString(R.string.camera_join_title),
-                confirmText = getString(R.string.camera_join_action),
-                dismissText = getString(R.string.cancel),
-                onConfirm = { prompt.answer.complete(true) },
-                onDismiss = { prompt.answer.complete(false) },
-            ) {
-                androidx.compose.material3.Text(
-                    prompt.network + "\n\n" + getString(if (prompt.open) R.string.camera_join_open else R.string.camera_join_info),
-                    color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant, style = type(14, 21)
-                )
-            }
-        }
         val target = deleteTarget
         if (target != null || deleting || deleteError != null) {
             CameraDeleteDialog(
@@ -1088,7 +1073,6 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
 
     override fun onChanged() {
         val st = TransferState
-        wifiPrompt = st.wifiPrompt?.takeUnless { it.answer.isDone }
         if (st.busy || st.connected || st.statusIsError) usbDiscovery.reset()
         if (wasConnected && !st.connected && st.connectionLabel == "USB") {
             viewer?.close()
@@ -2326,6 +2310,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
     }
 
     private var pendingWifiAction: String? = null
+    private var pendingBleAction: String? = null
     private val wifiPanel = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
     ) {
@@ -2336,6 +2321,44 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
                 if (action == TransferService.ACTION_CONNECT_WIFI) startWifi() else startBle(action)
             } else android.widget.Toast.makeText(this, R.string.ex_wifi_off, android.widget.Toast.LENGTH_LONG).show()
         }
+    }
+    private val bluetoothEnable = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) {
+        val action = pendingBleAction
+        pendingBleAction = null
+        if (action == null) return@registerForActivityResult
+        if (!bluetoothEnabled()) {
+            android.widget.Toast.makeText(this, R.string.ex_bluetooth_off, android.widget.Toast.LENGTH_LONG).show()
+            return@registerForActivityResult
+        }
+        if (!TransferState.busy && !TransferState.connected && wifiReady(action)) startBle(action)
+    }
+
+    private fun bluetoothEnabled(): Boolean = try {
+        getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter?.isEnabled == true
+    } catch (_: SecurityException) {
+        false
+    }
+
+    /** Before joining over Bluetooth: both radios must be on; ask Android to enable whichever is off. */
+    private fun radiosReady(action: String): Boolean {
+        if (!bluetoothEnabled()) {
+            pendingBleAction = action
+            try {
+                bluetoothEnable.launch(Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE))
+            } catch (_: Exception) {
+                pendingBleAction = null
+                try {
+                    startActivity(Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS))
+                } catch (_: Exception) {
+                    // no Bluetooth settings on this device
+                }
+                android.widget.Toast.makeText(this, R.string.ex_bluetooth_off, android.widget.Toast.LENGTH_LONG).show()
+            }
+            return false
+        }
+        return wifiReady(action)
     }
 
     private fun wifiReady(action: String): Boolean {
@@ -2359,7 +2382,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
             TransferState.publish()
             return
         }
-        if (wifiReady(action)) startServiceForeground(action) { it }
+        if (radiosReady(action)) startServiceForeground(action) { it }
     }
 
     private fun hasBlePermissions(): Boolean {

@@ -59,11 +59,7 @@
     <string name="camera_lower">camera</string>
     <string name="camera_usb">USB camera</string>
     <string name="cancel">Cancel</string>
-    <string name="camera_join_title">Connect to camera Wi-Fi?</string>
-    <string name="camera_join_action">Connect</string>
     <string name="camera_current_wifi">Current Wi-Fi network</string>
-    <string name="camera_join_info">Check the network name. If Android shows a device picker, tap Connect again.</string>
-    <string name="camera_join_open">No password was provided. Your phone may warn that the network is insecure. Connect only if the name matches your camera.</string>
     <string-array name="wifi_failures">
         <item>Unable to join the camera network. Move closer and retry.</item>
         <item>Camera network authentication failed. Check the password or pair again.</item>
@@ -233,6 +229,7 @@
     <string name="ex_usb_mass_storage">Only USB mass storage was detected. Choose a camera mode that supports PTP.</string>
     <string name="ex_usb_missing">USB device not found</string>
     <string name="ex_wifi_lost">Lost the camera\'s Wi-Fi network</string>
+    <string name="ex_wifi_loop">The camera Wi-Fi keeps dropping. Move closer to the camera and try again.</string>
     <string name="ex_wifi_timeout">Timed out joining the camera\'s Wi-Fi network</string>
     <string name="files_header">Files</string>
     <string name="film_mono">Monochrome</string>

@@ -60,6 +60,10 @@ class TransferService : Service() {
 
         /** How long "Disconnetti" waits for the command in flight before CloseSession (see closeSessionFirst). */
         private const val CLOSE_SESSION_WAIT_MS = 6000L
+        /** Automatic Wi-Fi recoveries allowed for one connection attempt before failing clearly. */
+        private const val MAX_WIFI_REJOINS = 3
+        /** The camera turns its AP off about 3 s after the phone leaves; wait before rejoining. */
+        private const val WIFI_SETTLE_MS = 3500L
 
         /** The listing saved at the last connection to [key] ("ble-" + Bluetooth address, …). */
         fun listingFile(c: Context, key: String) =
@@ -125,8 +129,18 @@ class TransferService : Service() {
 
         override fun trace(message: String) = DebugLog.add("  $message")
     }
+    /** Bluetooth activity during a silent Wi-Fi recovery: log only, never change the visible connection step. */
+    private val bleQuietLog = object : FujiBle.Log {
+        override fun log(message: String) = DebugLog.add("  $message")
+
+        override fun trace(message: String) = DebugLog.add("  $message")
+    }
     @Volatile private var netCallback: ConnectivityManager.NetworkCallback? = null
     @Volatile private var wifiNetwork: Network? = null
+    /** When Android reported the camera network lost; 0 if it is up. */
+    @Volatile private var wifiLostAt = 0L
+    /** Wi-Fi recoveries performed since the last real progress (listing data or a ready session). */
+    @Volatile private var wifiRejoins = 0
     @Volatile private var cancelRequested = false
     @Volatile private var joining: CompletableFuture<Network>? = null
     private var wakeLock: PowerManager.WakeLock? = null
@@ -372,7 +386,6 @@ class TransferService : Service() {
 
     override fun onDestroy() {
         stopUsbWatch()
-        TransferState.wifiPrompt?.answer?.complete(false)
         joining?.completeExceptionally(TransferEngine.CancelledException())
         unregisterNetwork()
         try {
@@ -440,6 +453,8 @@ class TransferService : Service() {
         TransferState.cardCount = 1
         TransferState.cardFilter = 0
         cameraWifiOff = false
+        wifiLostAt = 0L
+        wifiRejoins = 0
         TransferState.connectionLabel = label
         TransferState.cameraName = getString(if (label == "USB") R.string.camera_usb else R.string.camera_label)
         TransferState.connectStep = 0
@@ -471,6 +486,7 @@ class TransferService : Service() {
             val list = try {
                 eng.listObjects(listener(), previous, object : TransferEngine.ListingListener {
                     override fun onPartial(soFar: List<ObjectInfo>, done: Int, total: Int) {
+                        wifiRejoins = 0 // real list data: the recovery budget starts over
                         TransferState.cardCount = eng.session().fujiWifi()?.cardCount() ?: 1
                         logPhases("首次读取列表")
                         if (!groupsTried) {
@@ -714,7 +730,7 @@ class TransferService : Service() {
         if (stored?.address != pairing.address) LocationSyncService.disable(this)
         prefs.edit().putString(PREF_PAIRING, pairing.serialize()).apply()
         TransferState.publish()
-        launchAndJoin(link, pairing.red, confirm = true)
+        launchAndJoin(link, pairing.red)
         phase("已连接相机网络")
         return wifiConnector(bluetoothHandoff = true, name = phone)
     }
@@ -833,26 +849,7 @@ class TransferService : Service() {
             throw IOException(getString(R.string.ex_wifi_off))
     }
 
-    private fun confirmWifi(network: String, open: Boolean) {
-        val prompt = TransferState.WifiPrompt(network, open)
-        TransferState.wifiPrompt = prompt
-        try {
-            if (cancelRequested) throw TransferEngine.CancelledException()
-            setStatus(getString(R.string.camera_join_title))
-            if (!prompt.answer.get(60, TimeUnit.SECONDS) || cancelRequested) throw TransferEngine.CancelledException()
-        } catch (_: java.util.concurrent.TimeoutException) {
-            throw IOException(getString(R.string.ex_wifi_timeout))
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-            throw TransferEngine.CancelledException()
-        } finally {
-            if (TransferState.wifiPrompt === prompt) TransferState.wifiPrompt = null
-            TransferState.publish()
-        }
-    }
-
-    private fun launchAndJoin(link: BleGattLink, red: Boolean, confirm: Boolean = false) {
-        var approved: FujiBle.WifiCredentials? = null
+    private fun launchAndJoin(link: BleGattLink, red: Boolean) {
         for (attempt in 1..3) {
             if (cancelRequested) throw TransferEngine.CancelledException()
             checkWifiEnabled()
@@ -860,24 +857,11 @@ class TransferService : Service() {
             // searching. launchWifi also refreshes the credentials after a restart.
             TransferState.connectStep = 1
             setStatus(getString(if (attempt > 1 && cameraWifiOff) R.string.st_wifi_relaunch else R.string.cg_wifi))
-            var c = FujiBle.launchWifi(link, red, 25_000, bleLog)
+            val c = FujiBle.launchWifi(link, red, 25_000, bleLog)
             cameraWifiOff = false
             if (attempt == 1) phase("相机已开启 Wi-Fi")
             if (cancelRequested) throw TransferEngine.CancelledException()
             TransferState.connectStep = 2
-            if (attempt == 1 && confirm) {
-                confirmWifi(c.ssid, c.passphrase.isEmpty())
-                approved = c
-                if (cameraWifiOff) {
-                    setStatus(getString(R.string.st_wifi_relaunch))
-                    c = FujiBle.launchWifi(link, red, 25_000, bleLog)
-                    cameraWifiOff = false
-                }
-            }
-            approved?.let {
-                if (it.ssid != c.ssid || it.bssid != c.bssid ||
-                    it.passphrase.isEmpty() != c.passphrase.isEmpty()) throw IOException(getString(R.string.ex_wifi_lost))
-            }
             setStatus(getString(if (attempt == 1) R.string.st_joining else R.string.st_wifi_retry, c.ssid))
             val secure = c.passphrase.isNotEmpty()
             try {
@@ -923,7 +907,6 @@ class TransferService : Service() {
         checkWifiEnabled()
         listingKey = "wifi-" + ssidPrefix.ifBlank { "rete-attuale" }
         TransferState.connectStep = 2
-        confirmWifi(ssidPrefix.ifBlank { getString(R.string.camera_current_wifi) }, ssidPrefix.isNotBlank() && passphrase.isEmpty())
         if (ssidPrefix.isBlank()) {
             // The user already joined the camera in system settings: use that Wi-Fi network.
             val cm = getSystemService(ConnectivityManager::class.java)
@@ -978,6 +961,7 @@ class TransferService : Service() {
             override fun onAvailable(network: Network) {
                 if (netCallback !== this || (existing != null && network != existing)) return
                 wifiNetwork = network
+                wifiLostAt = 0L
                 netUpAt = System.currentTimeMillis()
                 DebugLog.wifiJoinedAt = netUpAt // file lines now carry w+seconds since this moment
                 DebugLog.detail("相机网络可用 (onAvailable)：$network")
@@ -988,6 +972,7 @@ class TransferService : Service() {
                 if (netCallback !== this || wifiNetwork != network) return
                 DebugLog.add("  手机已断开相机网络 (onLost)")
                 wifiNetwork = null
+                wifiLostAt = System.currentTimeMillis()
                 galleryNetworkLost("Android onLost")
             }
 
@@ -1239,16 +1224,64 @@ class TransferService : Service() {
 
     private fun rejoinViaBle(): Network {
         val link = ble?.takeIf { it.isConnected } ?: throw IOException(getString(R.string.ex_wifi_lost))
-        setStatus(getString(R.string.st_wifi_relaunch))
+        if (wifiRejoins >= MAX_WIFI_REJOINS) {
+            DebugLog.add("相机 Wi-Fi 连续恢复 $wifiRejoins 次仍断开，停止自动重连")
+            throw TransferEngine.FatalConnectionException(getString(R.string.ex_wifi_loop))
+        }
+        wifiRejoins++
+        checkWifiEnabled()
+        // The camera shuts its AP off ~3.2-3.4 s after the phone leaves. Joining just before that
+        // made the join fail, which made the app ask for the AP again in a loop.
+        val lost = wifiLostAt
+        if (!cameraWifiOff && lost > 0) {
+            val wait = WIFI_SETTLE_MS - (System.currentTimeMillis() - lost)
+            if (wait > 0) {
+                DebugLog.add("等待 ${wait} ms 让相机热点稳定后再恢复（第 $wifiRejoins 次）")
+                try {
+                    Thread.sleep(wait)
+                } catch (e: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw TransferEngine.CancelledException()
+                }
+                if (cancelRequested) throw TransferEngine.CancelledException()
+            }
+        }
+        // Stay on the current screen/step: a recovery is not a new connection attempt.
+        DebugLog.add("正在恢复相机 Wi-Fi 连接（第 $wifiRejoins 次，不重置连接步骤）")
         try {
-            launchAndJoin(link, blePairing?.red ?: false)
+            // launchWifi reads the real AP state first and asks the camera to turn it on only if needed.
+            val c = FujiBle.launchWifi(link, blePairing?.red ?: false, 25_000, bleQuietLog)
+            cameraWifiOff = false
+            var last: IOException? = null
+            for (attempt in 1..2) {
+                if (cancelRequested) throw TransferEngine.CancelledException()
+                try {
+                    joinCameraWifi(c.ssid, PatternMatcher.PATTERN_LITERAL, c.passphrase, c.bssid, 1)
+                    return wifiNetwork ?: throw IOException(getString(R.string.ex_wifi_lost))
+                } catch (e: TransferEngine.CancelledException) {
+                    throw e
+                } catch (e: WifiRejected) {
+                    throw e
+                } catch (e: IOException) {
+                    last = e
+                    if (attempt == 1) {
+                        DebugLog.add("恢复连接未成功（${e.message}），稍后再试")
+                        try {
+                            Thread.sleep(1200)
+                        } catch (ie: InterruptedException) {
+                            Thread.currentThread().interrupt()
+                            throw TransferEngine.CancelledException()
+                        }
+                    }
+                }
+            }
+            throw last ?: IOException(getString(R.string.ex_wifi_lost))
         } catch (e: WifiRejected) {
             // The transfer engine may retry a lost socket. A dismissed system request
             // must not reopen the picker on the next socket attempt.
             if (!listing) engine?.let { loseGallery(it, getString(R.string.ex_wifi_rejected)) }
             throw TransferEngine.CancelledException()
         }
-        return wifiNetwork ?: throw IOException(getString(R.string.ex_wifi_lost))
     }
 
     // ------------------------------------------------------------------ USB
@@ -2217,10 +2250,11 @@ class TransferService : Service() {
         TransferState.metaVersion++
         stopUsbWatch()
         DebugLog.detail("正在关闭连接 (teardown)")
-        TransferState.wifiPrompt?.answer?.complete(false)
         DebugLog.wifiJoinedAt = 0L
         joining?.completeExceptionally(IOException(getString(R.string.ex_cancelled)))
         unregisterNetwork()
+        wifiLostAt = 0L
+        wifiRejoins = 0
         closeBle()
         engine?.close() // last: it waits for a connection in progress, which the steps above make fail
         engine = null

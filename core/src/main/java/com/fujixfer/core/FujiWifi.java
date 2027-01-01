@@ -140,6 +140,7 @@ public final class FujiWifi {
     private final int[] cardObjects = new int[3];
     private final List<Long>[] cardHandles = new List[3];
     private final List<DateGroup>[] cardDays = new List[3];
+    private FujiLiveView liveView;
 
     private FujiWifi(FujiTcpLink link, PtpSession s, Options o, Progress p) {
         this.link = link;
@@ -639,7 +640,14 @@ public final class FujiWifi {
     /** Called only on the serial PTP worker, after gallery reads have finished. */
     public FujiLiveView liveView() throws IOException {
         if (!xapp) throw new IOException("实时图传需要通过蓝牙建立的 Wi-Fi 连接");
-        return new FujiLiveView(s, link, o.eventPort, o.liveViewPort);
+        if (liveView == null || liveView.isClosed())
+            liveView = new FujiLiveView(s, link, o.eventPort, o.liveViewPort);
+        return liveView;
+    }
+
+    /** Closes the session's persistent live-view sockets (when the PTP session/link closes). */
+    void closeLiveView() {
+        if (liveView != null) liveView.close();
     }
 
     void restoreLiveGallery() throws IOException {

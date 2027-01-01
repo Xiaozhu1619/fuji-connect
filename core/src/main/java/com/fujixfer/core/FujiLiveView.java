@@ -3,11 +3,19 @@ package com.fujixfer.core;
 import java.io.BufferedInputStream;
 import java.io.DataInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.Socket;
 import java.util.Arrays;
 import java.util.function.Consumer;
 
-/** A single Wi-Fi live-view excursion on an existing XApp session. No shutter commands. */
+/**
+ * A Wi-Fi live-view excursion on an existing XApp session. No shutter commands.
+ *
+ * The camera exposes its event (55741) and live-view (55742) sockets for the whole
+ * session: XApp connects them after the first InitiateOpenCapture and keeps them
+ * open when returning to the gallery, reusing them for every following live view.
+ * Closing them when stopping made a second live view fail on the camera.
+ */
 public final class FujiLiveView {
     public static final class RestoreFailed extends IOException {
         RestoreFailed(IOException cause) { super("图传退出后无法恢复相册", cause); }
@@ -17,7 +25,10 @@ public final class FujiLiveView {
     private final FujiTcpLink link;
     private final int eventPort, streamPort;
     private volatile Socket events, frames;
+    private volatile DataInputStream framesIn;
+    private volatile boolean eventsAlive;
     private volatile boolean stopped;
+    private volatile boolean closed;
 
     FujiLiveView(PtpSession session, FujiTcpLink link, int eventPort, int streamPort) {
         this.session = session;
@@ -26,19 +37,47 @@ public final class FujiLiveView {
         this.streamPort = streamPort;
     }
 
-    /** Only interrupt the side channels. The caller of run owns all PTP commands, including recovery. */
+    /** Only asks the running loop to stop. Side sockets stay open for the next live view. */
     public void stop() {
         stopped = true;
-        close(frames);
-        close(events);
+    }
+
+    /** Closes the side sockets for good; called when the PTP session/link goes away. */
+    void close() {
+        closed = true;
+        stopped = true;
+        closeSockets();
+    }
+
+    boolean isClosed() {
+        return closed;
+    }
+
+    private void closeSockets() {
+        Socket e = events, f = frames;
+        events = null;
+        frames = null;
+        framesIn = null;
+        eventsAlive = false;
+        close(e);
+        close(f);
     }
 
     private static void close(Socket s) {
         if (s != null) try { s.close(); } catch (IOException ignored) { }
     }
 
+    private static void trace(String message) {
+        Consumer<String> w = PtpSession.wire;
+        if (w != null) w.accept("图传： " + message);
+    }
+
     private static void delay() throws IOException {
-        try { Thread.sleep(150); }
+        sleep(150);
+    }
+
+    private static void sleep(long ms) throws IOException {
+        try { Thread.sleep(ms); }
         catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new IOException(e); }
     }
 
@@ -53,21 +92,62 @@ public final class FujiLiveView {
     }
 
     private Socket open(int port) throws IOException {
-        for (int i = 0; !stopped; i++) {
+        IOException last = null;
+        for (int i = 0; i < 12 && !stopped && !closed; i++) {
             try { return link.liveSocket(port); }
             catch (IOException e) {
-                if (i >= 4) throw e;
+                last = e;
+                trace("端口 " + port + " 连接失败（第 " + (i + 1) + " 次）：" + e.getMessage());
+                if (i >= 11) throw e;
                 delay();
             }
         }
+        if (last != null) throw last;
         throw new IOException("已退出图传");
     }
 
+    /** Opens 55741 once and keeps a reader draining camera events for the rest of the session. */
+    private void ensureEvents() throws IOException {
+        Socket current = events;
+        if (current != null && !current.isClosed() && eventsAlive) return;
+        close(current);
+        events = null;
+        eventsAlive = false;
+        final Socket s = open(eventPort);
+        events = s;
+        s.setSoTimeout(0);
+        eventsAlive = true;
+        trace("事件端口 " + eventPort + " 已打开");
+        Thread reader = new Thread(() -> {
+            try {
+                byte[] buffer = new byte[4096];
+                InputStream in = s.getInputStream();
+                while (in.read(buffer) >= 0) { /* drain events */ }
+            } catch (IOException ignored) { /* closing the socket ends the read */ }
+            finally { if (events == s) eventsAlive = false; }
+        }, "fuji-live-events");
+        reader.setDaemon(true);
+        reader.start();
+    }
+
+    private DataInputStream streamInput() throws IOException {
+        Socket current = frames;
+        if (current != null && !current.isClosed() && framesIn != null) return framesIn;
+        current = open(streamPort);
+        frames = current;
+        framesIn = new DataInputStream(new BufferedInputStream(current.getInputStream(), 131072));
+        trace("画面端口 " + streamPort + " 已打开");
+        return framesIn;
+    }
+
     public void run(Consumer<byte[]> display) throws IOException {
-        if (stopped) return;
+        stopped = false;
+        if (closed) throw new IOException("图传已关闭");
         long capture = -1;
         boolean changed = false;
+        boolean keepSockets = true;
         try {
+            trace("进入图传");
             mode(FujiWifi.DPC_CAMERA_STATE, FujiWifi.STATE_REMOTE_ACCESS);
             changed = true;
             mode(FujiWifi.DPC_CLIENT_STATE, 22);
@@ -81,22 +161,14 @@ public final class FujiLiveView {
             if (rc != Ptp.RC_OK) throw new PtpResponseException(Ptp.OC_INITIATE_OPEN_CAPTURE, rc);
             capture = tid;
             session.fujiWifi().pollEvents();
-            events = open(eventPort);
-            final Socket channel = events;
-            channel.setSoTimeout(0);
-            Thread reader = new Thread(() -> {
-                try {
-                    byte[] buffer = new byte[4096];
-                    while (!stopped && channel.getInputStream().read(buffer) >= 0) { /* drain events */ }
-                } catch (IOException ignored) { /* closing the socket ends the read */ }
-            }, "fuji-live-events");
-            reader.setDaemon(true);
-            reader.start();
+            sleep(50);
+            ensureEvents();
             int failures = 0;
+            int framesSeen = 0;
             while (!stopped) {
+                Socket f = frames;
                 try {
-                    frames = open(streamPort);
-                    DataInputStream in = new DataInputStream(new BufferedInputStream(frames.getInputStream(), 131072));
+                    DataInputStream in = streamInput();
                     int empty = 0;
                     while (!stopped) {
                         byte[] jpeg = readFrame(in);
@@ -105,17 +177,28 @@ public final class FujiLiveView {
                             continue;
                         }
                         empty = failures = 0;
+                        if (framesSeen++ == 0) trace("已收到首帧画面（" + jpeg.length + " 字节）");
                         if (!stopped) display.accept(jpeg);
                     }
                 } catch (IOException e) {
-                    if (!stopped && ++failures >= 2) throw e;
-                } finally { close(frames); }
+                    if (stopped) {
+                        trace("停止时离开画面流：" + e.getMessage());
+                        if (frames == f && f != null) { close(f); frames = null; framesIn = null; }
+                        break;
+                    }
+                    if (frames == f && f != null) { close(f); frames = null; framesIn = null; }
+                    trace("画面流读取失败（第 " + (failures + 1) + " 次）：" + e);
+                    if (++failures >= 2) throw e;
+                }
             }
+            trace("图传结束：收到 " + framesSeen + " 帧");
         } catch (IOException e) {
-            if (!stopped) throw e;
+            if (!stopped) {
+                keepSockets = false;
+                throw e;
+            }
         } finally {
-            close(frames);
-            close(events);
+            if (!keepSockets) closeSockets();
             if (changed) {
                 try {
                     if (capture >= 0) {
@@ -131,7 +214,10 @@ public final class FujiLiveView {
                     session.fujiWifi().pollEvents();
                     mode(FujiWifi.DPC_CLIENT_STATE, FujiWifi.MODE_REMOTE_IMG_VIEW_XAPP);
                     session.fujiWifi().restoreLiveGallery();
-                } catch (IOException e) { throw new RestoreFailed(e); }
+                } catch (IOException e) {
+                    closeSockets();
+                    throw new RestoreFailed(e);
+                }
             }
         }
     }

@@ -615,6 +615,7 @@ public final class PtpSession implements Closeable {
 
     @Override
     public void close() {
+        if (fujiWifi != null) fujiWifi.closeLiveView();
         closeSession();
         link.close();
     }
@@ -624,6 +625,7 @@ public final class PtpSession implements Closeable {
      * once and the camera gets the socket's close, so it ends the session instead of waiting for its own timeout.
      */
     public void abortLink() {
+        if (fujiWifi != null) fujiWifi.closeLiveView();
         link.close();
     }
 
