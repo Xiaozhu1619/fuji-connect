@@ -18,20 +18,30 @@ import java.util.concurrent.TimeUnit
  *   and in the file;
  * - {@link #detail}: everything else (each command to the camera with its answer and time, network changes,
  *   viewer actions), in the file only.
- * The file (filesDir/logs, one per app start, the last 6 kept) survives a crash or a restart of the app, and
- * {@link #export} turns the recent ones into one text file to share. Every file line carries, after the clock,
+ * The file (filesDir/logs, rotated every minute) survives a crash or a restart of the app, and
+ * {@link #export} turns the recent ones into one text file to share. Only the last 2 hours are kept:
+ * older rows and files are removed automatically. Every file line carries, after the clock,
  * the seconds since the phone joined the camera's Wi-Fi ("w+18.07"), to line events up with the 18.1 s drop.
  */
 object DebugLog {
+    private class Entry(val ts: Long, val text: String)
+
     private const val MAX = 600
-    private const val KEEP_FILES = 6
     private const val MAX_FILE = 8L * 1024 * 1024
-    private val lines = ArrayDeque<String>()
+    /** Log retention: only the last 2 hours, older lines and files are overwritten/removed. */
+    private const val KEEP_WINDOW_MS = LogStore.KEEP_WINDOW_MS
+    /** New file this often, so the cutoff can drop old files without touching recent lines. */
+    private const val FILE_SPAN_MS = 60_000L
+    private const val PRUNE_EVERY_MS = 60_000L
+    private val lines = ArrayDeque<Entry>()
     private val fmt = SimpleDateFormat("HH:mm:ss.SSS", Locale.ROOT)
+    private val fileFmt = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT)
     private val queue = LinkedBlockingQueue<String>()
     private val writer = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "fujixfer-log").apply { isDaemon = true } }
     @Volatile private var dir: File? = null
     @Volatile private var file: File? = null
+    private var fileStartedAt = 0L
+    private var lastPruneAt = 0L
     @Volatile private var store: LogStore? = null
     private val pending = LinkedBlockingQueue<LogRow>()
     private var insertedSincePrune = 0
@@ -49,14 +59,17 @@ object DebugLog {
         if (dir != null) return
         synchronized(this) {
             if (dir != null) return
+            val now = System.currentTimeMillis()
             val d = File(context.filesDir, "logs").apply { mkdirs() }
-            d.listFiles { f -> f.name.startsWith("registro-") }?.sortedBy { it.name }?.dropLast(KEEP_FILES - 1)?.forEach { it.delete() }
-            file = newFile(d)
             dir = d
             store = LogStore(context)
+            file = newFile(d, now)
+            fileStartedAt = now
+            lastPruneAt = now
+            pruneFiles(now)
             writer.execute {
                 try {
-                    store?.prune()
+                    store?.prune(now)
                 } catch (e: Exception) {
                     Log.w("FujiTransfer", "清理日志失败：${e.message}")
                 }
@@ -71,8 +84,23 @@ object DebugLog {
         detail("应用启动：Fuji Connect $v，${Build.MANUFACTURER} ${Build.MODEL}，Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
     }
 
-    private fun newFile(d: File) =
-        File(d, "registro-" + SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(Date()) + ".txt")
+    private fun newFile(d: File, now: Long = System.currentTimeMillis()) =
+        File(d, "registro-" + synchronized(fileFmt) { fileFmt.format(Date(now)) } + ".txt")
+
+    /** Removes log files older than the 2-hour window; the current file is replaced once it falls out of it. */
+    private fun pruneFiles(now: Long) {
+        val d = dir ?: return
+        val cutoff = now - KEEP_WINDOW_MS
+        val current = file
+        if (current != null && current.exists() && current.lastModified() < cutoff) {
+            file = newFile(d, now)
+            fileStartedAt = now
+        }
+        val keep = file
+        d.listFiles { f -> f.isFile && f.name.startsWith("registro-") }?.forEach { f ->
+            if (f != keep && f.lastModified() < cutoff) f.delete()
+        }
+    }
 
     private fun stamp(now: Long = System.currentTimeMillis()): String {
         val clock = synchronized(fmt) { fmt.format(Date(now)) }
@@ -89,8 +117,8 @@ object DebugLog {
         val s = stamp(now)
         val line = s.substringBefore(" w+") + " " + message // the screen keeps the plain clock
         synchronized(lines) {
-            lines.addLast(line)
-            while (lines.size > MAX) lines.removeFirst()
+            lines.addLast(Entry(now, line))
+            while (lines.size > MAX || lines.first().ts < now - KEEP_WINDOW_MS) lines.removeFirst()
         }
         val k = kind ?: LogKind.guess(message) ?: lastKind
         lastKind = k
@@ -107,17 +135,42 @@ object DebugLog {
     /** Writes what is waiting to the table and the file (once a second, and before an export). */
     @Synchronized
     fun flush() {
+        val now = System.currentTimeMillis()
+        pruneIfDue(now)
         flushRows()
         val f = file ?: return
         if (queue.isEmpty()) return
         val batch = ArrayList<String>(queue.size)
         queue.drainTo(batch)
         try {
-            f.appendText(batch.joinToString("\n", postfix = "\n"))
-            if (f.length() > MAX_FILE) dir?.let { file = newFile(it) }
+            var target = f
+            if (now - fileStartedAt >= FILE_SPAN_MS || target.length() > MAX_FILE) {
+                dir?.let {
+                    target = newFile(it, now)
+                    file = target
+                    fileStartedAt = now
+                }
+            }
+            target.appendText(batch.joinToString("\n", postfix = "\n"))
+            if (target.length() > MAX_FILE) dir?.let {
+                file = newFile(it, now)
+                fileStartedAt = now
+            }
         } catch (e: Exception) {
             Log.w("FujiTransfer", "写入日志文件失败：${e.message}")
         }
+    }
+
+    /** Runs at most once a minute while the app is alive, even with no new lines. */
+    private fun pruneIfDue(now: Long) {
+        if (now - lastPruneAt < PRUNE_EVERY_MS) return
+        lastPruneAt = now
+        try {
+            store?.prune(now)
+        } catch (e: Exception) {
+            Log.w("FujiTransfer", "清理日志数据库失败：${e.message}")
+        }
+        pruneFiles(now)
     }
 
     private fun flushRows() {
@@ -155,7 +208,9 @@ object DebugLog {
      */
     fun export(context: Context, header: String): File? {
         flush()
-        val files = dir?.listFiles { f -> f.name.startsWith("registro-") }?.sortedBy { it.name }.orEmpty()
+        val cutoff = System.currentTimeMillis() - KEEP_WINDOW_MS
+        val files = dir?.listFiles { f -> f.name.startsWith("registro-") && f.lastModified() >= cutoff }
+            ?.sortedBy { it.name }.orEmpty()
         if (files.isEmpty()) return null
         val chosen = ArrayList<File>()
         var total = 0L
@@ -183,9 +238,13 @@ object DebugLog {
         }
     }
 
-    fun text(): String = synchronized(lines) { lines.joinToString("\n") }
+    fun text(): String = synchronized(lines) {
+        val cutoff = System.currentTimeMillis() - KEEP_WINDOW_MS
+        while (lines.isNotEmpty() && lines.first().ts < cutoff) lines.removeFirst()
+        lines.joinToString("\n") { it.text }
+    }
 
-    fun isEmpty(): Boolean = synchronized(lines) { lines.isEmpty() }
+    fun isEmpty(): Boolean = text().isEmpty()
 
     /** Empties the screen's lines and the table; the file keeps everything (a marker shows where). */
     fun clear() {

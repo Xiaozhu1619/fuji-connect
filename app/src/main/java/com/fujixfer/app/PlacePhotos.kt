@@ -11,8 +11,10 @@ import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.ui.res.painterResource
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,10 +61,14 @@ internal fun PlacePhotos(modifier: Modifier, title: String, total: Int, photos: 
                     drag < -distance || velocity < -fling -> target = .75f
                     drag > distance || velocity > fling -> if (target > .5f) target = .5f else close()
                 }
-            }).padding(horizontal = 18.dp, vertical = 12.dp)) {
+            }).padding(vertical = 12.dp)) {
             Box(Modifier.align(Alignment.CenterHorizontally).size(32.dp, 4.dp).background(c.outline, RoundedCornerShape(2.dp)))
-            Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(title, Modifier.weight(1f), color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp, start = 6.dp, end = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                GlassIconButton(onClick = close) {
+                    Icon(painterResource(R.drawable.ic_back), contentDescription = stringResource(R.string.back),
+                        Modifier.size(22.dp), tint = c.onSurface)
+                }
+                Text(title, Modifier.weight(1f).padding(start = 2.dp), color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = type(20, 28, medium = true))
                 Text(pluralStringResource(R.plurals.n_photos, total, total), color = c.onSurfaceVariant, style = type(13, 19))
             }
@@ -75,7 +81,7 @@ internal fun PlacePhotos(modifier: Modifier, title: String, total: Int, photos: 
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Text(if (day.length == 8) "${day.take(4)}.${day.substring(4,6)}.${day.takeLast(2)}"
                         else stringResource(R.string.map_unknown_date), Modifier.padding(horizontal = 18.dp, vertical = 7.dp),
-                        style = type(14, 20, medium = true), color = c.onSurfaceVariant)
+                        style = type(16, 22), color = c.onSurfaceVariant)
                 }
                 items(group, key = { it.handle }) { photo ->
                     DisposableEffect(photo) {

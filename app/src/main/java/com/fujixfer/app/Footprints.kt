@@ -55,5 +55,15 @@ internal class Footprints(metadata: Map<String, Meta>, private val albumKeys: Se
     fun onDay(day: String?): List<Pair<String, Meta>> =
         if (day == null) points else points.filter { it.first.substringAfterLast('|', "").startsWith(day) }
 
+    /** Album metadata keys belonging to one region row and one of its date cards ("" = unknown date). */
+    fun areaDayKeys(names: Map<Long, String>, area: String, day: String): Set<String> {
+        val group = points.filter { names[cell(it.second)].orEmpty() == area }
+        if (day.isNotEmpty()) {
+            return group.filter { it.first.substringAfterLast('|', "").startsWith(day) }.mapTo(HashSet()) { it.first }
+        }
+        val dated = dates(group).keys
+        return group.filter { it.first.substringAfterLast('|', "").take(8) !in dated }.mapTo(HashSet()) { it.first }
+    }
+
     fun available(keys: Set<String>): Set<String> = keys.intersect(albumKeys)
 }

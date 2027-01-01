@@ -191,7 +191,7 @@ final class ObjectLister {
             if (batch.batch > 1 && !todo.isEmpty()) fuji.trace("分批读取列表，每批 " + batch.batch);
             for (int i = 0; i < todo.size(); ) {
                 int k = Math.min(Math.max(1, batch.batch), todo.size() - i);
-                if (sink != null) promote(todo, i, k, sink.priority());
+                if (sink != null) promoteForCurrentCard(todo, i, k, sink.priority(), fuji.cardCount() == 2);
                 if (fuji.cardCount() == 2) {
                     long first = todo.get(i);
                     for (int j = 1; j < k; j++) {
@@ -294,6 +294,25 @@ final class ObjectLister {
 
     /** A single GetObjectInfo slower than this is named in the log (the first few only). */
     private static final long SLOW_MS = 400;
+
+    /**
+     * On a two-card camera a switch of card costs a full gallery reconfiguration (about half a second), so the
+     * wanted files promoted to the front must stay on the card the listing is reading now. Wanted files of the
+     * other card keep their place and are read in that card's turn, with a single switch.
+     */
+    static void promoteForCurrentCard(List<Long> todo, int from, int k, List<Long> wanted, boolean twoCards) {
+        if (wanted == null || wanted.isEmpty()) return;
+        if (!twoCards) {
+            promote(todo, from, k, wanted);
+            return;
+        }
+        boolean second = (todo.get(from) & FujiWifi.SLOT_2_FLAG) != 0;
+        List<Long> same = new ArrayList<>();
+        for (Long h : wanted) {
+            if (((h & FujiWifi.SLOT_2_FLAG) != 0) == second) same.add(h);
+        }
+        promote(todo, from, k, same);
+    }
 
     /** Moves up to {@code k} wanted handles still to read (after position {@code from}) to the front of what is left. */
     static void promote(List<Long> todo, int from, int k, List<Long> wanted) {

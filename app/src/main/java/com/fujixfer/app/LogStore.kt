@@ -61,7 +61,7 @@ data class LogRow(val id: Long, val ts: Long, val kind: LogKind, val error: Bool
 /**
  * The readable log lines (the ones [DebugLog.add] gets), kept in Android's own SQLite so they survive a restart of
  * the app and can be filtered by kind and by errors. The full text files stay the source for "Condividi".
- * Old rows go away: older than [KEEP_DAYS] days, or beyond the last [KEEP_ROWS].
+ * Old rows go away: older than [KEEP_WINDOW_MS] (the last 2 hours are kept).
  */
 class LogStore(context: Context) : SQLiteOpenHelper(context.applicationContext, "log.db", null, 1) {
 
@@ -105,6 +105,8 @@ class LogStore(context: Context) : SQLiteOpenHelper(context.applicationContext, 
     fun query(kind: LogKind?, errorsOnly: Boolean, limit: Int): List<LogRow> {
         val where = ArrayList<String>()
         val args = ArrayList<String>()
+        where.add("ts >= ?")
+        args.add((System.currentTimeMillis() - KEEP_WINDOW_MS).toString())
         if (kind != null) {
             where.add("kind = ?")
             args.add(kind.id)
@@ -129,13 +131,11 @@ class LogStore(context: Context) : SQLiteOpenHelper(context.applicationContext, 
     }
 
     fun prune(now: Long = System.currentTimeMillis()) {
-        val db = writableDatabase
-        db.execSQL("DELETE FROM log WHERE ts < ?", arrayOf<Any>(now - KEEP_DAYS * 86_400_000L))
-        db.execSQL("DELETE FROM log WHERE id <= (SELECT MAX(id) FROM log) - ?", arrayOf<Any>(KEEP_ROWS))
+        writableDatabase.execSQL("DELETE FROM log WHERE ts < ?", arrayOf<Any>(now - KEEP_WINDOW_MS))
     }
 
     companion object {
-        const val KEEP_DAYS = 14
-        const val KEEP_ROWS = 20_000
+        /** The log keeps only the last 2 hours; older lines are removed automatically. */
+        const val KEEP_WINDOW_MS = 2L * 60 * 60 * 1000
     }
 }

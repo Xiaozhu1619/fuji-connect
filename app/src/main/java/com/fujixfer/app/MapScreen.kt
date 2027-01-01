@@ -139,6 +139,8 @@ internal class MapScreen(
     /** Screen position (px, in the map) of each zone, by id: follows the map's camera. */
     private var zonePos by mutableStateOf<Map<String, Offset>>(emptyMap())
     private var selected by mutableStateOf<Set<String>>(emptySet())
+    /** Title for a selection opened from an area/date card (keeps both labels even when no map zone matches). */
+    private var selectedTitle by mutableStateOf<String?>(null)
     private var placeNames by mutableStateOf<Map<String, String>>(emptyMap())
     // the sheet: its height never changes, the three states are only positions
     private var sheetState = SheetState.OPEN
@@ -236,9 +238,20 @@ internal class MapScreen(
         rebuildZones()
     }
 
+    /** A day/place detail sheet (the footprint secondary page) is open. */
+    fun hasDetail(): Boolean = selected.isNotEmpty()
+
+    /** Back from the day/place detail sheet to the footprint overview; false when already at the overview. */
+    fun backToOverview(): Boolean {
+        if (selected.isEmpty()) return false
+        overview()
+        return true
+    }
+
     private fun overview() {
         val fromDetails = selected.isNotEmpty()
         selected = emptySet()
+        selectedTitle = null
         snapTo(SheetState.OPEN, animated = false)
         if (fromDetails) framed = false else frameAll()
         rebuildZones()
@@ -309,9 +322,19 @@ internal class MapScreen(
 
     private fun tapZone(z: Zone) {
         selected = z.keys.toSet()
+        selectedTitle = null
         sheetJob?.cancel()
         sheetOffset = 0f
         focusSelected()
+    }
+
+    private fun tapAreaDay(title: String, keys: Set<String>) {
+        if (keys.isEmpty()) return
+        selected = keys
+        selectedTitle = title
+        sheetJob?.cancel()
+        sheetOffset = 0f
+        focusSelected(keys)
     }
 
     private fun focusSelected(keys: Set<String> = selected) {
@@ -521,15 +544,11 @@ internal class MapScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(stringResource(R.string.map_title), Modifier.weight(1f).padding(start = 2.dp), color = c.onSurface, style = type(20, 28, medium = true))
-                if (selected.isNotEmpty()) {
-                    FujiButton(stringResource(R.string.map_overview), { overview() },
-                        kind = ButtonKind.Text, height = 38.dp, compact = true)
-                }
             }
             if (selected.isEmpty()) SheetLayer(Modifier.align(Alignment.BottomCenter))
             else {
                 val details = remember(photos, selected) { photos.filter { MetaStore.key(it) in selected } }
-                val title = pickedNames().firstOrNull() ?: history.points.firstOrNull { it.first in selected }
+                val title = selectedTitle ?: pickedNames().firstOrNull() ?: history.points.firstOrNull { it.first in selected }
                     ?.let { areaNames[Footprints.cell(it.second)] } ?: stringResource(R.string.map_zones_picked)
                 key(selected) {
                     PlacePhotos(Modifier.align(Alignment.BottomCenter).onSizeChanged { sheetH = it.height },
@@ -840,9 +859,14 @@ internal class MapScreen(
                                         val dates = area.days.keys.toList() + if (area.undated > 0) listOf("") else emptyList()
                                         items(dates, key = { it }) { date ->
                                             val n = area.days[date] ?: area.undated
-                                            Column(Modifier.background(c.surfaceContainerHighest, RoundedCornerShape(12.dp))
-                                                .padding(horizontal = 16.dp, vertical = 10.dp)) {
-                                                Text(if (date.isEmpty()) stringResource(R.string.map_unknown_date) else displayDay(date),
+                                            val areaLabel = area.name.ifEmpty { stringResource(R.string.map_unknown_region) }
+                                            val dayLabel = if (date.isEmpty()) stringResource(R.string.map_unknown_date) else displayDay(date)
+                                            Column(Modifier.clip(RoundedCornerShape(12.dp)).background(c.surfaceContainerHighest)
+                                                .clickable(role = Role.Button) {
+                                                    // The details sheet header shows the area; the day stays in its date header.
+                                                    tapAreaDay(areaLabel, history.areaDayKeys(areaNames, area.name, date))
+                                                }.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                                                Text(dayLabel,
                                                     color = c.onSurface, style = type(15, 22, medium = true))
                                                 Text(pluralStringResource(R.plurals.n_photos, n, n),
                                                     color = c.onSurfaceVariant, style = type(12, 18))

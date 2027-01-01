@@ -172,7 +172,10 @@ public final class FujiBle {
         public static Advert parse(String name, String address, byte[] manufacturerData, List<String> serviceUuids) {
             if (name == null) name = "";
             byte[] md = manufacturerData == null ? new byte[0] : manufacturerData;
-            boolean legacy = containsUuid(serviceUuids, SVC_FILE_TRANSFER);
+            // X-H2 and X-T5 alternate the file-transfer and camera-information service UUIDs.
+            // Accept the latter only with the exact legacy pairing payload, never by device name.
+            boolean legacy = containsUuid(serviceUuids, SVC_FILE_TRANSFER)
+                    || (md.length == 5 && md[0] == 2 && containsUuid(serviceUuids, SVC_CAMERA_INFORMATION));
             if (legacy) {
                 if (md.length == 0) {
                     return new Advert(name, address, false, false, null, name.length() >= 4 ? name.substring(0, 4) : "");
@@ -281,6 +284,11 @@ public final class FujiBle {
             op(ch, v);
         }
 
+        private static String traceValue(String ch, byte[] value) {
+            return ch.equals(CH_PASSPHRASE) || ch.equals(CH_PAIRING_KEY) || ch.equals(CH_IDENTIFICATION_NUMBER)
+                    ? "***" : hex(value);
+        }
+
         private byte[] op(String ch, byte[] v) throws IOException {
             String svc = serviceOf(ch, red);
             String what = (v == null ? "读取 " : "写入 ") + label(ch);
@@ -289,10 +297,10 @@ public final class FujiBle {
                 try {
                     if (v == null) {
                         byte[] r = g.read(svc, ch);
-                        log.trace("R " + label(ch) + " = " + (ch.equals(CH_PASSPHRASE) ? "***" : hex(r)));
+                        log.trace("R " + label(ch) + " = " + traceValue(ch, r));
                         return r;
                     }
-                    log.trace("W " + label(ch) + " <- " + hex(v));
+                    log.trace("W " + label(ch) + " <- " + traceValue(ch, v));
                     g.write(svc, ch, v);
                     return null;
                 } catch (GattLink.GattException e) {
@@ -427,7 +435,7 @@ public final class FujiBle {
             byte[] v;
             try {
                 v = g.read(idSvc, CH_IDENTIFICATION_NUMBER);
-                c.log.trace("读取识别码 = " + hex(v));
+                c.log.trace("读取识别码，长度 " + v.length);
             } catch (GattLink.GattException e) {
                 c.log.trace("读取识别码：GATT 状态 " + e.getStatus());
                 if (!e.needsBonding() && e.getStatus() != 133) throw e;
@@ -630,11 +638,12 @@ public final class FujiBle {
      * XApp's setDisconnectedReason when the person stops: reason UserStop (u16 1), then "phone receiving images"
      * off. Best effort, before the Bluetooth link closes.
      */
-    public static void notifyUserStop(GattLink g, boolean red, Log log) {
-        writeQuietly(g, serviceOf(CH_DISCONNECTED_REASON, red), CH_DISCONNECTED_REASON, new byte[]{1, 0},
+    public static boolean notifyUserStop(GattLink g, boolean red, Log log) {
+        boolean reason = writeQuietly(g, serviceOf(CH_DISCONNECTED_REASON, red), CH_DISCONNECTED_REASON, new byte[]{1, 0},
                 "断开原因（用户操作）", log);
-        writeQuietly(g, serviceOf(CH_IMAGE_RECEIVE_STATE, red), CH_IMAGE_RECEIVE_STATE, new byte[]{0},
+        boolean stopped = writeQuietly(g, serviceOf(CH_IMAGE_RECEIVE_STATE, red), CH_IMAGE_RECEIVE_STATE, new byte[]{0},
                 "已关闭图像接收", log);
+        return reason && stopped;
     }
 
     private static void subscribe(GattLink g, String svc, String ch, String what, Log log) {
@@ -650,16 +659,18 @@ public final class FujiBle {
         }
     }
 
-    private static void writeQuietly(GattLink g, String svc, String ch, byte[] v, String what, Log log) {
+    private static boolean writeQuietly(GattLink g, String svc, String ch, byte[] v, String what, Log log) {
         if (!g.has(svc, ch)) {
             log.trace("缺少：" + what);
-            return;
+            return false;
         }
         try {
             log.trace("W " + what + " <- " + hex(v));
             g.write(svc, ch, v);
+            return true;
         } catch (IOException e) {
             log.trace("忽略：" + what + ": " + e.getMessage());
+            return false;
         }
     }
 

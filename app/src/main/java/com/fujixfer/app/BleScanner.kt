@@ -106,10 +106,10 @@ object BleScanner {
         extended: Boolean = false,
     ): Found? {
         val result = CompletableFuture<Found>()
-        val seen = HashSet<String>()
+        val seen = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
         val reports = java.util.concurrent.atomic.AtomicInteger()
 
-        fun handle(r: ScanResult) {
+        fun process(r: ScanResult) {
             reports.incrementAndGet()
             val rec = r.scanRecord ?: return
             val name = rec.deviceName ?: r.device.name
@@ -117,15 +117,25 @@ object BleScanner {
             val uuids = (rec.serviceUuids.orEmpty() + rec.serviceData?.keys.orEmpty()).distinct().map { it.uuid.toString() }
             val adv = FujiBle.Advert.parse(name, r.device.address, md, uuids)
             val interesting = adv != null || md != null || looksLikeFuji(name)
-            if (interesting && seen.add(r.device.address)) {
+            val matched = adv != null && accept(adv)
+            if (interesting && (seen.add(r.device.address) || matched)) {
                 DebugLog.add(
-                    "BLE 发现 $name ${r.device.address} rssi=${r.rssi} fuji=${DebugLog.hex(md)} 服务=" +
+                    "BLE 发现 $name ${r.device.address} rssi=${r.rssi} 厂商数据长度=${md?.size ?: 0} 服务=" +
                         uuids.joinToString(",") { DebugLog.short(it) } +
                         (if (adv == null) " -> 忽略" else " -> ${if (adv.red) "RED" else "legacy"}" +
                             (if (adv.pairingMode) " 正在配对" else "")),
                 )
             }
-            if (adv != null && accept(adv)) result.complete(Found(r.device, adv))
+            if (adv != null && matched) result.complete(Found(r.device, adv))
+        }
+
+        fun handle(r: ScanResult) {
+            if (result.isDone) return
+            try {
+                process(r)
+            } catch (e: SecurityException) {
+                result.completeExceptionally(IOException("蓝牙权限已撤销", e))
+            }
         }
 
         val cb = object : ScanCallback() {
@@ -149,6 +159,7 @@ object BleScanner {
         } catch (e: ExecutionException) {
             throw (e.cause as? IOException) ?: IOException(e.cause?.message ?: "蓝牙扫描失败")
         } finally {
+            result.cancel(false)
             try {
                 scanner.stopScan(cb)
             } catch (e: Exception) {

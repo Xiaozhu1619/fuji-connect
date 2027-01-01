@@ -44,6 +44,21 @@ public final class FujiTcpLink implements PtpLink {
     };
 
     public static final class Options {
+        /** Per connector. A cancellation is final, network validity is rechecked for each fresh socket. */
+        public java.util.function.BooleanSupplier networkValid = () -> true;
+        private volatile boolean cancelled;
+        private volatile Socket opening;
+
+        public void cancelOpening() {
+            cancelled = true;
+            closeQuietly(opening);
+        }
+
+        private void checkOpening() throws IOException {
+            if (cancelled) throw new TransferEngine.CancelledException();
+            if (!networkValid.getAsBoolean()) throw new IOException("相机网络已失效");
+        }
+
         public int connectTimeoutMs = 5000;
         public int readTimeoutMs = 10000;
         /** How long to keep retrying while the camera waits for the user to accept the pairing. */
@@ -122,9 +137,12 @@ public final class FujiTcpLink implements PtpLink {
         int socketNo = 0;
         boolean[] told = {false}; // the waiting note is shown once, not once per socket
         while (true) {
+            o.checkOpening();
             Socket s = null;
             try {
                 s = sf.createSocket();
+                o.opening = s;
+                o.checkOpening();
                 s.setTcpNoDelay(true);
                 s.setKeepAlive(true);
                 s.setReceiveBufferSize(512 * 1024);
@@ -149,9 +167,12 @@ public final class FujiTcpLink implements PtpLink {
                 String name = handshake(s, guid, friendlyName, o, deadline, told);
                 s.setSoTimeout(o.readTimeoutMs);
                 return new FujiTcpLink(s, name, sf, host, o);
-            } catch (AccessDenied e) {
+            } catch (AccessDenied | TransferEngine.CancelledException e) {
                 closeQuietly(s);
-                throw e; // pairing window expired
+                throw e; // pairing expired or owner cancelled
+            } catch (RuntimeException e) {
+                closeQuietly(s);
+                throw e;
             } catch (SocketTimeoutException e) {
                 // no answer on this socket: like XApp, drop it and try a fresh one until openWaitMs
                 closeQuietly(s);
@@ -161,6 +182,7 @@ public final class FujiTcpLink implements PtpLink {
                 sleep(o.initRetryDelayMs);
             } catch (IOException e) {
                 closeQuietly(s);
+                o.checkOpening();
                 last = e;
                 if (o.onTrace != null) o.onTrace.accept("套接字错误：" + e.getMessage());
                 if (++failures >= o.connectAttempts
@@ -187,10 +209,13 @@ public final class FujiTcpLink implements PtpLink {
         PtpSession s = new PtpSession(link);
         try {
             FujiWifi.setup(link, s, fo, progress);
+            o.checkOpening();
             return s;
         } catch (IOException | RuntimeException e) {
             link.close();
             throw e;
+        } finally {
+            o.opening = null;
         }
     }
 
@@ -348,23 +373,25 @@ public final class FujiTcpLink implements PtpLink {
         out.flush();
     }
 
+    // Serial command channel only. A timeout after even part of a packet is not safe to probe.
+    private long commandBytes;
+    long commandBytes() { return commandBytes; }
+
     @Override
     public void readFully(byte[] buf, int off, int len) throws IOException {
-        if (patienceDeadline <= 0) {
-            readFully(in, buf, off, len);
-            return;
-        }
+        boolean patient = patienceDeadline > 0;
         boolean told = false;
-        socket.setSoTimeout(Math.min(options.readTimeoutMs, 3000));
+        if (patient) socket.setSoTimeout(Math.min(options.readTimeoutMs, 3000));
         try {
             while (len > 0) {
                 try {
                     int n = in.read(buf, off, len);
                     if (n < 0) throw new SocketException("Camera closed the connection");
+                    commandBytes += n;
                     off += n;
                     len -= n;
                 } catch (SocketTimeoutException e) {
-                    if (System.currentTimeMillis() >= patienceDeadline) throw e;
+                    if (!patient || System.currentTimeMillis() >= patienceDeadline) throw e;
                     Runnable r = onSlowReply;
                     if (!told && r != null) {
                         told = true;
@@ -373,7 +400,7 @@ public final class FujiTcpLink implements PtpLink {
                 }
             }
         } finally {
-            socket.setSoTimeout(options.readTimeoutMs);
+            if (patient) socket.setSoTimeout(options.readTimeoutMs);
         }
     }
 
@@ -383,6 +410,16 @@ public final class FujiTcpLink implements PtpLink {
             if (n < 0) throw new SocketException("Camera closed the connection");
             off += n;
             len -= n;
+        }
+    }
+
+    void goodbye() {
+        byte[] end = {8, 0, 0, 0, -1, -1, -1, -1};
+        try {
+            write(end, 0, end.length);
+            if (options.onTrace != null) options.onTrace.accept("已发送富士 Wi-Fi 结束包");
+        } catch (IOException e) {
+            if (options.onTrace != null) options.onTrace.accept("结束包未发送：" + e.getMessage());
         }
     }
 

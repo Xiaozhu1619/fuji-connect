@@ -176,14 +176,27 @@ object Thumbs {
         if (bmp != null) notifyUi()
     }
 
-    /** Newest request first. */
-    fun next(): ObjectInfo? = synchronized(lock) {
+    /**
+     * Newest request first, but on a two-card camera prefer the card that is selected now: fetching a thumbnail
+     * from the other card switches the camera's card slot and reconfigures its gallery (~0.5 s), so all pending
+     * requests for the current card are served before paying for one switch.
+     * @param preferredCard card the camera has selected (0 = unknown); ignored on single-card connections
+     * @param onlyPreferred true during the listing: do not switch card for a thumbnail, wait for the listing
+     */
+    fun next(preferredCard: Int = 0, onlyPreferred: Boolean = false): ObjectInfo? = synchronized(lock) {
         val filter = TransferState.cardFilter
-        if (filter != 0 && TransferState.cardCount == 2) {
+        val twoCards = TransferState.cardCount == 2
+        if (filter != 0 && twoCards) {
             queued.entries.removeAll { it.value.cardSlot() != filter }
         }
-        val k = queued.keys.lastOrNull() ?: return null
-        val info = queued.remove(k)
+        if (queued.isEmpty()) return null
+        var k: String = queued.keys.last()
+        if (twoCards && preferredCard in 1..2) {
+            val same = queued.entries.lastOrNull { it.value.cardSlot() == preferredCard }?.key
+            if (same != null) k = same
+            else if (onlyPreferred) return null
+        }
+        val info = queued.remove(k)!!
         inFlight.add(k)
         info
     }

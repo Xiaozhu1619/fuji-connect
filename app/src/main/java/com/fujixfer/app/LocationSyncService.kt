@@ -26,6 +26,8 @@ class LocationSyncService : Service() {
         private const val ID = 4712
         private const val STOP = "stop-location"
         private const val TARGET = "locationSyncCamera"
+        private const val LAST_AT = "locationSyncLastAt"
+        private const val REFRESH_MS = 15_000L
         const val INTERVAL = "locationSyncSeconds"
         val intervals = listOf(15, 30, 60, 180, 300)
         private val radio = Any()
@@ -98,7 +100,16 @@ class LocationSyncService : Service() {
     private val manager by lazy { getSystemService(LocationManager::class.java) }
     private val notices by lazy { getSystemService(NotificationManager::class.java) }
     private val worker = Thread({ runSync() }, "fuji-location")
-    private var label = ""
+    @Volatile private var label = ""
+    @Volatile private var messageId = R.string.geo_connecting
+    @Volatile private var lastSyncAt = 0L
+    private val ticker = object : Runnable {
+        override fun run() {
+            if (active !== this@LocationSyncService || !enabled(this@LocationSyncService)) return
+            refreshNotification()
+            main.postDelayed(this, REFRESH_MS)
+        }
+    }
     override fun onBind(intent: Intent?) = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -112,10 +123,13 @@ class LocationSyncService : Service() {
             notices.createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.geo_title),
                 NotificationManager.IMPORTANCE_LOW))
             status = R.string.geo_connecting
+            messageId = status
+            lastSyncAt = prefs(this).getLong(LAST_AT, 0L)
             startForeground(ID, notification(status), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION or
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
             active = this
             worker.start()
+            main.postDelayed(ticker, REFRESH_MS)
         } catch (_: RuntimeException) {
             status = R.string.geo_failed
             stopSelf()
@@ -131,9 +145,28 @@ class LocationSyncService : Service() {
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_map).setOngoing(true).setOnlyAlertOnce(true)
             .setContentTitle(getString(R.string.geo_title) + " · " + getString(R.string.geo_seconds, seconds(this)))
-            .setContentText(getString(message)).setContentIntent(open)
+            .setContentText(getString(message) + " · " + lastSyncText()).setContentIntent(open)
             .addAction(Notification.Action.Builder(null, getString(R.string.geo_stop), stop).build())
             .build()
+    }
+
+    /** "上次同步：3 分钟前", or "尚未同步" before the first successful send. */
+    private fun lastSyncText(): String {
+        val at = lastSyncAt
+        if (at <= 0L) return getString(R.string.geo_last_none)
+        val seconds = ((System.currentTimeMillis() - at).coerceAtLeast(0L)) / 1000L
+        return when {
+            seconds < 5 -> getString(R.string.geo_last_now)
+            seconds < 60 -> getString(R.string.geo_last_seconds, seconds)
+            seconds < 3600 -> getString(R.string.geo_last_minutes, seconds / 60)
+            seconds < 86400 -> getString(R.string.geo_last_hours, seconds / 3600, (seconds % 3600) / 60)
+            else -> getString(R.string.geo_last_days, seconds / 86400)
+        }
+    }
+
+    private fun refreshNotification() {
+        if (active !== this || !enabled(this)) return
+        runCatching { notices.notify(ID, notification(messageId)) }
     }
 
     private fun report(message: Int) {
@@ -142,6 +175,7 @@ class LocationSyncService : Service() {
         label = key
         main.post {
             if (active === this && enabled(this)) {
+                messageId = message
                 status = message
                 runCatching { notices.notify(ID, notification(message)) }
                 DebugLog.add("蓝牙位置同步：${getString(message)}")
@@ -255,6 +289,9 @@ class LocationSyncService : Service() {
                             if (fix.hasSpeed()) fix.speed else 0f, fix.time)
                         lastSent = SystemClock.elapsedRealtime()
                         lastFix = fix.elapsedRealtimeNanos
+                        lastSyncAt = System.currentTimeMillis()
+                        prefs(this).edit().putLong(LAST_AT, lastSyncAt).apply()
+                        main.post { messageId = R.string.geo_sent; refreshNotification() }
                         report(R.string.geo_sent)
                     }
                 } else report(R.string.geo_sent)

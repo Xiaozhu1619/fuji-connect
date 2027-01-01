@@ -58,12 +58,21 @@ class TransferService : Service() {
         const val ACTION_CONNECT_BLE = "com.fujixfer.app.CONNECT_BLE"
         const val PREF_PAIRING = "ble_pairing"
 
-        /** How long "Disconnetti" waits for the command in flight before CloseSession (see closeSessionFirst). */
+        private val connections = ConnectionGate()
+        @Volatile private var releasedNetwork: Network? = null
+        /** Deadline for outstanding work and CloseSession together. */
         private const val CLOSE_SESSION_WAIT_MS = 6000L
         /** Automatic Wi-Fi recoveries allowed for one connection attempt before failing clearly. */
         private const val MAX_WIFI_REJOINS = 3
         /** The camera turns its AP off about 3 s after the phone leaves; wait before rejoining. */
         private const val WIFI_SETTLE_MS = 3500L
+        /**
+         * A phone that already knows the camera SSID joins it almost at once after the camera reports the AP on;
+         * some bodies (X-T5 on Xiaomi/Android 14) then abort the PTP connection about 1 s later and shut the AP off.
+         * First connections, where Android has to scan for the SSID, join 4+ s after that notification and work.
+         * Leave the freshly started hotspot this long to settle before asking Android to join it.
+         */
+        private const val WIFI_JOIN_SETTLE_MS = 3000L
 
         /** The listing saved at the last connection to [key] ("ble-" + Bluetooth address, …). */
         fun listingFile(c: Context, key: String) =
@@ -107,7 +116,12 @@ class TransferService : Service() {
     @Volatile private var usbWatch: UsbWatch? = null
     @Volatile private var ble: BleGattLink? = null
     private val thumbScheduled = AtomicBoolean(false)
-    private val usbConnecting = AtomicBoolean(false)
+    private val deadlines = Executors.newSingleThreadScheduledExecutor()
+    @Volatile private var owner = 0L
+    private var latestStartId = 0
+    private var destroyed = false
+    private var setupThread: Thread? = null
+    @Volatile private var cancelDownload = false
     /** True while the camera's list is being read: thumbnails and downloads then run between listing groups. */
     @Volatile private var listing = false
     private val pendingDownloads = java.util.concurrent.ConcurrentLinkedQueue<LongArray>()
@@ -135,17 +149,17 @@ class TransferService : Service() {
 
         override fun trace(message: String) = DebugLog.add("  $message")
     }
+    private var requestedNetwork = false
     @Volatile private var netCallback: ConnectivityManager.NetworkCallback? = null
     @Volatile private var wifiNetwork: Network? = null
     /** When Android reported the camera network lost; 0 if it is up. */
     @Volatile private var wifiLostAt = 0L
-    /** Wi-Fi recoveries performed since the last real progress (listing data or a ready session). */
+    private var hotspotAt = 0L
+    /** Shared by listing, downloads, previews, live view and recovery of the access point. */
     @Volatile private var wifiRejoins = 0
     @Volatile private var cancelRequested = false
     @Volatile private var joining: CompletableFuture<Network>? = null
     private var wakeLock: PowerManager.WakeLock? = null
-    private var wifiLock: WifiManager.WifiLock? = null
-    private var wifiLowLatency: WifiManager.WifiLock? = null
     private var lastNotification = 0L
     private lateinit var nm: NotificationManager
     private lateinit var prefs: SharedPreferences
@@ -198,6 +212,9 @@ class TransferService : Service() {
         LiveFeed.start = ::startLive
     }
 
+    // Set on the main thread before enqueuing live view so background batches yield at a file boundary.
+    @Volatile private var livePending = false
+
     private fun startLive() {
         val eng = engine ?: return
         val st = TransferState
@@ -206,6 +223,7 @@ class TransferService : Service() {
             android.widget.Toast.makeText(this, R.string.live_busy, android.widget.Toast.LENGTH_SHORT).show()
             return
         }
+        livePending = true
         val feed = LiveFeed()
         LiveFeed.current = feed
         io.execute {
@@ -219,8 +237,7 @@ class TransferService : Service() {
                 }
                 updateNotification(getString(R.string.live_title), 0, 0, force = true)
                 DebugLog.add("开始实时图传，暂停相册读取")
-                eng.galleryMode()
-                feed.receive(camera.liveView())
+                feed.receive(eng.liveView())
             } catch (e: com.fujixfer.core.FujiLiveView.RestoreFailed) {
                 DebugLog.add("图传恢复失败：${e.cause}")
                 if (engine !== eng || cancelRequested || !st.connected) return@execute
@@ -235,15 +252,21 @@ class TransferService : Service() {
                 } catch (failure: Exception) {
                     if (engine !== eng || cancelRequested || !st.connected) return@execute
                     DebugLog.add("相册会话重建失败：$failure")
-                    closeSessionFirst()
-                    if (engine === eng && !cancelRequested) tellCameraUserStopped()
                     loseGallery(eng, e.message.orEmpty())
                 }
             } catch (e: Exception) {
                 DebugLog.add("实时图传失败：$e")
             } finally {
-                if (engine === eng && st.connected) {
+                livePending = false
+                if (engine === eng && st.connected && !cancelRequested) {
                     DebugLog.add("实时图传已结束，恢复相册读取")
+                    if (pendingView.get() >= 0 || pendingPreviews.get() != null) io.execute {
+                        if (engine === eng && st.connected && !cancelRequested) {
+                            runPendingView()
+                            runPendingPreviews()
+                        }
+                    }
+                    if (Thumbs.hasRequests()) scheduleThumbs()
                     updateNotification(getString(R.string.notif_connected_n, st.objects.size), 0, 0, force = true)
                 }
                 android.os.Handler(mainLooper).post {
@@ -259,27 +282,38 @@ class TransferService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val cmd = intent ?: return START_NOT_STICKY
+        latestStartId = startId
         when (cmd.action) {
-            ACTION_PAIR_BLE, ACTION_CONNECT_BLE, ACTION_CONNECT_WIFI, ACTION_CONNECT_USB ->
+            ACTION_PAIR_BLE, ACTION_CONNECT_BLE, ACTION_CONNECT_WIFI, ACTION_CONNECT_USB -> {
+                val id = connections.acquire()
+                if (id == 0L) {
+                    DebugLog.add("连接或断开尚未结束，忽略重复请求")
+                    if (owner == 0L) stopSelf(startId)
+                    return START_NOT_STICKY
+                }
+                owner = id
+                cancelRequested = false
+                TransferState.busy = true
+                TransferState.disconnecting = false
                 LocationSyncService.pauseForTransfer()
+                DebugLog.detail("连接 #$id 开始")
+            }
+            else -> if (owner == 0L || cancelRequested) {
+                if (owner == 0L) stopSelf(startId)
+                return START_NOT_STICKY
+            }
         }
         when (cmd.action) {
-            ACTION_CANCEL -> cancelRequested = true
+            ACTION_CANCEL -> {
+                cancelDownload = true
+                pendingDownloads.clear()
+            }
             ACTION_STOP_AFTER -> {
                 TransferState.stopAfterCurrent = true
                 DebugLog.add("» 将在当前文件完成后停止批量传输")
                 TransferState.publish()
             }
-            ACTION_DISCONNECT -> {
-                LiveFeed.current?.stop()
-                // The io thread may be stuck in the connection (Bluetooth, Wi-Fi request, socket): tear down from
-                // a thread of its own so the blocked calls fail at once and the screen answers right away.
-                cancelRequested = true
-                TransferState.busy = false
-                TransferState.connected = false
-                TransferState.publish()
-                Thread({ disconnect() }, "fuji-cancel").start()
-            }
+            ACTION_DISCONNECT -> endConnection(user = true)
             ACTION_CONNECT_WIFI -> {
                 foreground("正在连接相机…")
                 val ssid = cmd.getStringExtra(EXTRA_SSID).orEmpty()
@@ -292,20 +326,9 @@ class TransferService : Service() {
                 io.execute { connect("Wi-Fi") { connectBle(pairNew) } }
             }
             ACTION_CONNECT_USB -> {
-                // Attachment, permission and a tap can all arrive before the worker announces "busy".
-                if (TransferState.connected || TransferState.busy || !usbConnecting.compareAndSet(false, true)) {
-                    UsbCamera.log("已忽略重复的连接请求")
-                    return START_NOT_STICKY
-                }
                 foreground("正在连接 USB…")
                 val name = cmd.getStringExtra(EXTRA_USB_NAME).orEmpty()
-                io.execute {
-                    try {
-                        connect("USB") { connectUsb(name) }
-                    } finally {
-                        usbConnecting.set(false)
-                    }
-                }
+                io.execute { connect("USB") { connectUsb(name) } }
             }
             ACTION_VIEW -> {
                 val h = cmd.getLongExtra(EXTRA_HANDLE, -1)
@@ -385,9 +408,8 @@ class TransferService : Service() {
     }
 
     override fun onDestroy() {
-        stopUsbWatch()
-        joining?.completeExceptionally(TransferEngine.CancelledException())
-        unregisterNetwork()
+        destroyed = true
+        endConnection()
         try {
             getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(defaultNetLog)
         } catch (e: Exception) {
@@ -408,13 +430,11 @@ class TransferService : Service() {
         LiveFeed.start = null
         LiveFeed.current?.stop()
         LiveFeed.current = null
-        TransferState.metaScanning = false
-        io.shutdownNow()
-        metaStore.close()
-        engine?.close()
-        ble?.close()
-        LocationSyncService.transferFinished()
-        releaseLocks()
+        io.execute {
+            deadlines.shutdown()
+            metaStore.close()
+        }
+        io.shutdown()
         super.onDestroy()
     }
 
@@ -443,9 +463,7 @@ class TransferService : Service() {
         stopUsbWatch()
         TransferState.metaScanning = false
         phases = mutableListOf("开始" to System.currentTimeMillis())
-        cancelRequested = false
-        engine?.close()
-        engine = null
+        if (cancelRequested) return
         usbMedia = null
         TransferState.busy = true
         TransferState.connected = false
@@ -454,6 +472,8 @@ class TransferService : Service() {
         TransferState.cardFilter = 0
         cameraWifiOff = false
         wifiLostAt = 0L
+        netUpAt = 0L
+        hotspotAt = 0L
         wifiRejoins = 0
         TransferState.connectionLabel = label
         TransferState.cameraName = getString(if (label == "USB") R.string.camera_usb else R.string.camera_label)
@@ -462,16 +482,19 @@ class TransferService : Service() {
         Thumbs.reset()
         TransferState.previewMissing = emptySet() // another body or mode may have the copies
         setStatus(getString(R.string.st_connecting))
-        acquireLocks()
         try {
+            acquireLocks()
             listingKey = null
-            val connector = makeConnector() // sets listingKey
+            val connector = duringSetup(makeConnector)
             val key = listingKey
             // a camera already seen answering only the last of several queued requests (X-M5): one at a time at once
             val oneAtATime = key != null && prefs.getBoolean(PREF_NO_QUEUE_PREFIX + key, false)
             if (oneAtATime) DebugLog.add("  逐个请求文件列表：此前连接时检测到相机不支持命令排队")
             val eng = TransferEngine(connector, TransferEngine.Options().apply { listOneAtATime = oneAtATime })
-            engine = eng
+            synchronized(this) {
+                if (cancelRequested) throw TransferEngine.CancelledException()
+                engine = eng
+            }
             if (label == "USB") usbWatch?.start()
             val previous = key?.let { loadListing(it) }
             if (!previous.isNullOrEmpty()) DebugLog.add("  上次列表共 ${previous.size} 个文件，正在检查有效性")
@@ -486,7 +509,7 @@ class TransferService : Service() {
             val list = try {
                 eng.listObjects(listener(), previous, object : TransferEngine.ListingListener {
                     override fun onPartial(soFar: List<ObjectInfo>, done: Int, total: Int) {
-                        wifiRejoins = 0 // real list data: the recovery budget starts over
+                        if (cancelRequested) throw TransferEngine.CancelledException()
                         TransferState.cardCount = eng.session().fujiWifi()?.cardCount() ?: 1
                         logPhases("首次读取列表")
                         if (!groupsTried) {
@@ -506,8 +529,11 @@ class TransferService : Service() {
                         TransferState.listing = done < total
                         TransferState.listDone = done
                         TransferState.listTotal = total
-                        TransferState.connected = true
-                        TransferState.busy = false
+                        synchronized(this@TransferService) {
+                            if (cancelRequested) throw TransferEngine.CancelledException()
+                            TransferState.connected = true
+                            TransferState.busy = false
+                        }
                         setStatus(getString(R.string.st_listing_n, done, total), steady = true)
                     }
 
@@ -515,7 +541,6 @@ class TransferService : Service() {
 
                     override fun onIdle(): Boolean {
                         if (cancelRequested) throw TransferEngine.CancelledException() // "Disconnetti" during the listing
-                        quietAroundEighteen()
                         val view = runPendingView()
                         val previews = runPendingPreviews()
                         val downloads = runPendingDownloads()
@@ -544,7 +569,7 @@ class TransferService : Service() {
                     "各卡槽数量=${list.groupingBy { it.usbSlot }.eachCount()}")
             }
             synchronized(this) {
-                if (label == "USB" && (usbWatch == null || cancelRequested || engine !== eng))
+                if (cancelRequested || engine !== eng || (label == "USB" && usbWatch == null))
                     throw TransferEngine.CancelledException()
                 TransferState.objects = list
                 TransferState.sizesKnown = eng.listedWithRealSizes()
@@ -556,25 +581,44 @@ class TransferService : Service() {
             setStatus(getString(R.string.st_connected_n, list.size), steady = true)
             updateNotification(getString(R.string.notif_connected_n, list.size), 0, 0, force = true)
         } catch (e: Exception) {
-            if (cancelRequested || e is TransferEngine.CancelledException) {
-                DebugLog.add("已取消连接")
-                teardown()
-                TransferState.objects = emptyList()
-                setStatus(getString(R.string.st_not_connected))
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
+            if (cancelRequested) return
+            if (e is TransferEngine.CancelledException) {
+                endConnection()
                 return
             }
             logPhases("错误")
             DebugLog.add("异常：$e")
-            TransferState.errorDetail = e.message ?: e.toString()
-            setStatus(getString(R.string.st_connect_failed, e.message ?: e.toString()), error = true)
-            teardown()
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            val detail = e.message ?: e.toString()
+            endConnection(message = getString(R.string.st_connect_failed, detail), detail = detail)
         } finally {
-            TransferState.busy = false
-            TransferState.publish()
+            synchronized(this) {
+                if (!cancelRequested) {
+                    TransferState.busy = false
+                    if (label == "Wi-Fi" && (wifiNetwork == null || cameraWifiOff))
+                        galleryNetworkLost(getString(R.string.ex_wifi_lost))
+                }
+                TransferState.publish()
+            }
+        }
+    }
+
+    /** Only interrupt scans, AP waits and setup, never interrupt a file write or graceful exit. */
+    private fun <T> duringSetup(block: () -> T): T {
+        synchronized(this) {
+            if (cancelRequested) throw TransferEngine.CancelledException()
+            setupThread = Thread.currentThread()
+        }
+        try {
+            return block()
+        } catch (e: InterruptedException) {
+            throw TransferEngine.CancelledException()
+        } catch (e: SecurityException) {
+            throw IOException(getString(R.string.ex_nearby), e)
+        } finally {
+            synchronized(this) {
+                setupThread = null
+                if (cancelRequested) Thread.interrupted()
+            }
         }
     }
 
@@ -752,8 +796,12 @@ class TransferService : Service() {
         setStatus(getString(R.string.st_known_search))
         var lastError: IOException? = null
         for (dev in BleScanner.knownCandidates(this, stored?.address)) {
+            if (cancelRequested) throw TransferEngine.CancelledException()
             val already = BleScanner.isConnected(this, dev)
-            setStatus(getString(if (already) R.string.st_trying_linked else R.string.st_trying, dev.name ?: dev.address))
+            val name = try { dev.name } catch (e: SecurityException) {
+                throw IOException(getString(R.string.ex_nearby), e)
+            }
+            setStatus(getString(if (already) R.string.st_trying_linked else R.string.st_trying, name ?: dev.address))
             val link = try {
                 openBle(dev, 1, if (already) 10_000 else 8_000)
             } catch (e: IOException) {
@@ -762,13 +810,14 @@ class TransferService : Service() {
                 continue
             }
             try {
-                return link to handshake(link, stored, dev.address, dev.name ?: "", phone)
+                return link to handshake(link, stored, dev.address, name ?: "", phone)
             } catch (e: IOException) {
                 DebugLog.add("已跳过候选设备 ${dev.address}：${e.message}")
                 lastError = e
                 closeBle()
             }
         }
+        if (cancelRequested) throw TransferEngine.CancelledException()
         setStatus(getString(R.string.st_ble_search))
         val found = BleScanner.find(this, 30_000) { adv ->
             stored == null || stored.matches(adv) || stored.address.equals(adv.address, ignoreCase = true)
@@ -821,15 +870,22 @@ class TransferService : Service() {
         closeBle()
         var last: IOException? = null
         for (attempt in 1..attempts) {
+            if (cancelRequested) throw TransferEngine.CancelledException()
             val l = BleGattLink(this, device)
-            l.onNotify = { uuid, value -> if (ble === l) watchBle(uuid, value) }
+            ble = l
+            l.onNotify = { uuid, value ->
+                synchronized(this) {
+                    if (ble === l && !cancelRequested) watchBle(uuid, value)
+                }
+            }
             try {
                 l.connect(timeoutMs)
-                ble = l
+                if (cancelRequested) throw TransferEngine.CancelledException()
                 return l
             } catch (e: IOException) {
                 DebugLog.add("BLE 连接失败（第 $attempt 次）：${e.message}")
-                l.close()
+                closeBle()
+                if (cancelRequested) throw TransferEngine.CancelledException()
                 last = e
                 if (attempt < attempts) Thread.sleep(800)
             }
@@ -838,11 +894,11 @@ class TransferService : Service() {
     }
 
     private fun closeBle() {
-        ble?.close()
-        ble = null
+        val link = synchronized(this) { ble.also { ble = null } }
+        link?.close()
     }
 
-    private class WifiRejected(message: String) : IOException(message)
+    private class WifiRequestEnded(message: String) : IOException(message)
 
     private fun checkWifiEnabled() {
         if (applicationContext.getSystemService(WifiManager::class.java)?.isWifiEnabled != true)
@@ -860,6 +916,7 @@ class TransferService : Service() {
             val c = FujiBle.launchWifi(link, red, 25_000, bleLog)
             cameraWifiOff = false
             if (attempt == 1) phase("相机已开启 Wi-Fi")
+            waitForCameraHotspot()
             if (cancelRequested) throw TransferEngine.CancelledException()
             TransferState.connectStep = 2
             setStatus(getString(if (attempt == 1) R.string.st_joining else R.string.st_wifi_retry, c.ssid))
@@ -869,7 +926,7 @@ class TransferService : Service() {
                 return
             } catch (e: IOException) {
                 if (cancelRequested || e is TransferEngine.CancelledException) throw TransferEngine.CancelledException()
-                if (e is WifiRejected || e.cause is SecurityException || attempt == 3 || !link.isConnected) throw e
+                if (e is WifiRequestEnded || e.cause is SecurityException || attempt == 3 || !link.isConnected) throw e
                 checkWifiEnabled()
                 DebugLog.add("Wi-Fi 第 $attempt 次连接失败（${e.message}），重新检查相机热点")
                 try {
@@ -880,6 +937,24 @@ class TransferService : Service() {
                 }
             }
         }
+    }
+
+    /**
+     * Do not let Android join a just-started camera AP through a lingering request or its saved open network
+     * before the camera's wireless service is ready. Cancels the old network request, waits, then lets the
+     * caller request the network fresh.
+     */
+    private fun waitForCameraHotspot() {
+        unregisterNetwork()
+        hotspotAt = android.os.SystemClock.elapsedRealtime()
+        DebugLog.add("等待相机热点稳定后再加入（${WIFI_JOIN_SETTLE_MS} ms）")
+        try {
+            Thread.sleep(WIFI_JOIN_SETTLE_MS)
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw TransferEngine.CancelledException()
+        }
+        if (cancelRequested) throw TransferEngine.CancelledException()
     }
 
     private fun checkBlePermissions() {
@@ -912,7 +987,8 @@ class TransferService : Service() {
             val cm = getSystemService(ConnectivityManager::class.java)
             @Suppress("DEPRECATION")
             val existing = cm.allNetworks.firstOrNull {
-                cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+                cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true &&
+                    cameraIpv4(cm.getLinkProperties(it))
             } ?: throw IOException(getString(R.string.ex_no_wifi))
             wifiNetwork = existing
         } else {
@@ -936,19 +1012,17 @@ class TransferService : Service() {
         // whose own WifiInfo exposes both identifiers. Redacted details cannot match.
         @Suppress("DEPRECATION")
         val existing = if (address.isEmpty()) null else cm.allNetworks.firstOrNull { network ->
+            if (network == releasedNetwork) return@firstOrNull false
             val nc = cm.getNetworkCapabilities(network) ?: return@firstOrNull false
             val info = nc.transportInfo as? android.net.wifi.WifiInfo ?: return@firstOrNull false
             nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && !nc.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
                 CameraNetwork.matches(ssid, address, info.ssid, info.bssid)
         }
-        // Request the system picker on every brand. Only use a prefix for BLE
-        // handoff when the radio address still pins the exact access point.
-        val picker = pattern == PatternMatcher.PATTERN_LITERAL && bssid.isNotEmpty()
-        val match = if (picker) PatternMatcher.PATTERN_PREFIX else pattern
-        DebugLog.detail("相机设备网络请求：匹配方式=$match，指定热点=${bssid.isNotEmpty()}，WPA2=${passphrase.isNotEmpty()}")
+        // BLE already supplies a complete SSID. A pattern forces fresh approval even for a known AP.
+        DebugLog.detail("相机设备网络请求：匹配方式=$pattern，指定热点=${bssid.isNotEmpty()}，WPA2=${passphrase.isNotEmpty()}")
         val builder = WifiNetworkSpecifier.Builder()
-        if (match == PatternMatcher.PATTERN_LITERAL) builder.setSsid(ssid)
-        else builder.setSsidPattern(PatternMatcher(ssid, match))
+        if (pattern == PatternMatcher.PATTERN_LITERAL) builder.setSsid(ssid)
+        else builder.setSsidPattern(PatternMatcher(ssid, pattern))
         if (bssid.isNotEmpty()) builder.setBssid(MacAddress.fromString(bssid))
         if (passphrase.isNotEmpty()) builder.setWpa2Passphrase(passphrase)
         val specifier = builder.build()
@@ -957,23 +1031,35 @@ class TransferService : Service() {
             .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             .setNetworkSpecifier(specifier)
             .build()
+        val requestAt = android.os.SystemClock.elapsedRealtime()
         val cb = object : ConnectivityManager.NetworkCallback() {
+            private var candidate: Network? = null
+            private var lost = false
+
             override fun onAvailable(network: Network) {
-                if (netCallback !== this || (existing != null && network != existing)) return
-                wifiNetwork = network
-                wifiLostAt = 0L
-                netUpAt = System.currentTimeMillis()
-                DebugLog.wifiJoinedAt = netUpAt // file lines now carry w+seconds since this moment
-                DebugLog.detail("相机网络可用 (onAvailable)：$network")
-                ready.complete(network)
+                synchronized(this@TransferService) {
+                    if (netCallback !== this || cancelRequested || lost || ready.isDone ||
+                        (existing != null && network != existing)) return
+                    candidate = network
+                    DebugLog.detail("Android 已选择相机网络 $network，等待 IPv4")
+                    if (!TransferState.connected) setStatus(getString(R.string.st_camera_ip))
+                    deadlines.schedule({
+                        if (netCallback === this && candidate == network)
+                            ready.completeExceptionally(IOException(getString(R.string.ex_camera_ip)))
+                    }, 5, TimeUnit.SECONDS)
+                }
             }
 
             override fun onLost(network: Network) {
-                if (netCallback !== this || wifiNetwork != network) return
-                DebugLog.add("  手机已断开相机网络 (onLost)")
-                wifiNetwork = null
-                wifiLostAt = System.currentTimeMillis()
-                galleryNetworkLost("Android onLost")
+                synchronized(this@TransferService) {
+                    if (netCallback !== this || candidate != network || cancelRequested) return
+                    lost = true
+                    DebugLog.add("  手机已断开相机网络 (onLost)")
+                    wifiNetwork = null
+                    wifiLostAt = System.currentTimeMillis()
+                    ready.completeExceptionally(IOException(getString(R.string.ex_wifi_lost)))
+                    galleryNetworkLost("Android onLost")
+                }
             }
 
             // What the phone does with the camera network, to tell a drop on the phone side from one on the camera
@@ -984,7 +1070,17 @@ class TransferService : Service() {
             private var dhcpLogged = false
 
             override fun onLinkPropertiesChanged(network: Network, lp: android.net.LinkProperties) {
-                if (netCallback !== this || wifiNetwork != network) return
+                synchronized(this@TransferService) {
+                    if (netCallback !== this || candidate != network || lost || cancelRequested) return
+                    if (!ready.isDone && cameraIpv4(lp)) {
+                        wifiNetwork = network
+                        wifiLostAt = 0L
+                        netUpAt = System.currentTimeMillis()
+                        DebugLog.wifiJoinedAt = netUpAt
+                        DebugLog.detail("相机网络 IPv4 就绪：$network")
+                        ready.complete(network)
+                    }
+                }
                 DebugLog.detail("相机网络属性：$lp")
                 val addr = lp.linkAddresses.joinToString { it.toString() }
                 if (addr != lastAddr) {
@@ -1004,11 +1100,13 @@ class TransferService : Service() {
             private var lastCapsLog = 0L
 
             override fun onCapabilitiesChanged(network: Network, nc: NetworkCapabilities) {
-                if (netCallback !== this || wifiNetwork != network) return
                 val now = System.currentTimeMillis()
                 // in the file: every change (at most one a second while only the signal moves)
                 val w = nc.transportInfo as? android.net.wifi.WifiInfo
-                if (w != null) lastWifi = w
+                synchronized(this@TransferService) {
+                    if (netCallback !== this || candidate != network || lost || cancelRequested) return
+                    if (w != null) lastWifi = w
+                }
                 val caps = nc.toString().replace(Regex("SignalStrength: -?\\d+"), "")
                 if (caps != lastCaps || now - lastCapsLog >= 1000) {
                     DebugLog.detail("相机网络：信号 ${w?.rssi} dBm，速率 ${w?.linkSpeed} Mbit/s " +
@@ -1034,15 +1132,26 @@ class TransferService : Service() {
             }
 
             override fun onUnavailable() {
-                ready.completeExceptionally(IOException(getString(R.string.ex_net_refused)))
+                if (netCallback !== this || ready.isDone) return
+                val elapsed = android.os.SystemClock.elapsedRealtime() - requestAt
+                DebugLog.add("系统未提供相机网络 (onUnavailable)，等待 $elapsed ms")
+                val failure = if (elapsed + 500 >= timeout) {
+                    // Preserve the exact-SSID fallback for protected APs with a stale BSSID.
+                    val msg = getString(R.string.ex_wifi_timeout)
+                    if (secure && attempt == 1 && bssid.isNotEmpty()) IOException(msg) else WifiRequestEnded(msg)
+                } else WifiRequestEnded(getString(R.string.ex_net_refused))
+                ready.completeExceptionally(failure)
             }
         }
         joining = ready
+        requestedNetwork = existing == null
         netCallback = cb
         val failure = CompletableFuture<Int>()
         val stopWatching = if (existing == null) watchLocalOnlyFailures(specifier) { reason ->
-            failure.obtrudeValue(reason)
-            if (reason == 6) ready.completeExceptionally(WifiRejected(getString(R.string.ex_wifi_rejected)))
+            if (reason == WifiManager.STATUS_LOCAL_ONLY_CONNECTION_FAILURE_USER_REJECT) {
+                failure.obtrudeValue(reason)
+                ready.completeExceptionally(WifiRequestEnded(getString(R.string.ex_wifi_rejected)))
+            } else failure.complete(reason)
         } else null
         try {
             if (cancelRequested) throw TransferEngine.CancelledException()
@@ -1052,7 +1161,7 @@ class TransferService : Service() {
                 cm.registerNetworkCallback(NetworkRequest.Builder()
                     .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
                     .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(), cb)
-                ready.get(3, TimeUnit.SECONDS)
+                ready.get(6, TimeUnit.SECONDS)
             } else {
                 cm.requestNetwork(request, cb, timeout)
                 ready.get(timeout + 5000L, TimeUnit.MILLISECONDS)
@@ -1065,12 +1174,15 @@ class TransferService : Service() {
             if (stopWatching != null && e is java.util.concurrent.ExecutionException) {
                 try {
                     val reason = failure.get(250, TimeUnit.MILLISECONDS)
-                    if (reason == 6) throw WifiRejected(getString(R.string.ex_wifi_rejected))
+                    if (reason == WifiManager.STATUS_LOCAL_ONLY_CONNECTION_FAILURE_USER_REJECT)
+                        throw WifiRequestEnded(getString(R.string.ex_wifi_rejected))
                     if (reason in 1..5) throw IOException(resources.getStringArray(R.array.wifi_failures)[reason - 1], e)
                 } catch (_: java.util.concurrent.TimeoutException) {
                     // No explicit rejection. The AP may still be starting.
                 }
             }
+            if (e.cause is WifiRequestEnded) throw e.cause as WifiRequestEnded
+            if (e is java.util.concurrent.TimeoutException) throw WifiRequestEnded(getString(R.string.ex_wifi_timeout))
             if (e is IOException) throw e
             if (e is SecurityException) throw IOException(getString(R.string.ex_nearby), e)
             throw IOException(e.cause?.message ?: getString(R.string.ex_wifi_timeout), e)
@@ -1160,9 +1272,22 @@ class TransferService : Service() {
         }
     }
 
+    private fun cameraIpv4(lp: android.net.LinkProperties?): Boolean {
+        val host = android.net.InetAddresses.parseNumericAddress(CAMERA_HOST)
+        return lp?.linkAddresses?.any {
+            it.address is java.net.Inet4Address && it.prefixLength > 0 &&
+                android.net.IpPrefix(it.address, it.prefixLength).contains(host)
+        } == true
+    }
+
     private fun unregisterNetwork() {
-        val registered = netCallback
-        netCallback = null
+        val registered = synchronized(this) {
+            if (requestedNetwork) wifiNetwork?.let { releasedNetwork = it }
+            requestedNetwork = false
+            wifiNetwork = null
+            lastWifi = null
+            netCallback.also { netCallback = null }
+        }
         registered?.let {
             try {
                 getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it)
@@ -1170,7 +1295,6 @@ class TransferService : Service() {
                 // already unregistered
             }
         }
-        wifiNetwork = null
     }
 
     /**
@@ -1202,34 +1326,65 @@ class TransferService : Service() {
                 engine?.let { loseGallery(it, "切换卡槽：${cause.message}") }
             }
         }
-        return TransferEngine.Connector {
-            if (cancelRequested) throw TransferEngine.CancelledException()
-            val cm = getSystemService(ConnectivityManager::class.java)
-            // a network the system already dropped still sits in wifiNetwork until its callback arrives: binding
-            // a socket to it fails with EPERM, so check it is still alive
-            val net = wifiNetwork?.takeIf { !cameraWifiOff && cm.getNetworkCapabilities(it) != null } ?: rejoinViaBle()
-            TransferState.connectStep = 3
-            setStatus(getString(R.string.st_session_opening))
-            val session = FujiTcpLink.openSession(
-                net.socketFactory, CAMERA_HOST, FujiTcpLink.DEFAULT_PORT, guid, name, options, fujiOptions, progress,
-            )
-            phase("PTP 会话与相册")
-            val f = session.fujiWifi()
-            val mode = if (f?.isXapp == true) "XApp (ClientState 20)" else "传统模式 (ClientState ${f?.clientMode()})"
-            DebugLog.add("  富士会话就绪：模式 $mode，相机状态 ${f?.cameraState()}，对象数 ${f?.objectCount()}")
-            setStatus(getString(R.string.st_session_open), steady = true)
-            session
+        return object : TransferEngine.Connector {
+            private var first = true
+
+            override fun cancelOpening() = options.cancelOpening()
+
+            override fun connect() = duringSetup {
+                if (!first) {
+                    if (wifiRejoins >= MAX_WIFI_REJOINS) {
+                        val reason = getString(R.string.ex_wifi_loop)
+                        endConnection(message = reason, detail = reason)
+                        throw TransferEngine.FatalConnectionException(reason)
+                    }
+                    wifiRejoins++
+                    DebugLog.add("本次连接自动恢复 $wifiRejoins / $MAX_WIFI_REJOINS")
+                }
+                first = false
+                val cm = getSystemService(ConnectivityManager::class.java)
+                fun usable(n: Network) = wifiNetwork == n && !cameraWifiOff &&
+                    cm.getNetworkCapabilities(n) != null && cameraIpv4(cm.getLinkProperties(n))
+                val net = wifiNetwork?.takeIf(::usable) ?: rejoinViaBle()
+                options.networkValid = java.util.function.BooleanSupplier { usable(net) }
+                TransferState.connectStep = 3
+                setStatus(getString(R.string.st_session_opening))
+                if (bluetoothHandoff && hotspotAt != 0L) {
+                    val wait = CameraNetwork.remainingSettleMs(android.os.SystemClock.elapsedRealtime() - hotspotAt)
+                    if (wait > 0) {
+                        DebugLog.add("快速入网，等待相机服务稳定 $wait ms")
+                        Thread.sleep(wait)
+                    }
+                }
+                val session = try {
+                    FujiTcpLink.openSession(
+                        net.socketFactory, CAMERA_HOST, FujiTcpLink.DEFAULT_PORT, guid, name, options, fujiOptions, progress,
+                    )
+                } catch (e: IOException) {
+                    if (cancelRequested) throw TransferEngine.CancelledException()
+                    // An aborted mode switch can precede Android onLost by several seconds.
+                    if (bluetoothHandoff && (e is java.net.SocketException || !usable(net))) {
+                        unregisterNetwork()
+                        if (wifiLostAt == 0L) wifiLostAt = System.currentTimeMillis()
+                    }
+                    throw e
+                }
+                phase("PTP 会话与相册")
+                val f = session.fujiWifi()
+                val mode = if (f?.isXapp == true) "XApp (ClientState 20)" else "传统模式 (ClientState ${f?.clientMode()})"
+                DebugLog.add("  富士会话就绪：模式 $mode，相机状态 ${f?.cameraState()}，对象数 ${f?.objectCount()}")
+                setStatus(getString(R.string.st_session_open), steady = true)
+                session
+            }
         }
     }
 
     private fun rejoinViaBle(): Network {
         val link = ble?.takeIf { it.isConnected } ?: throw IOException(getString(R.string.ex_wifi_lost))
-        if (wifiRejoins >= MAX_WIFI_REJOINS) {
-            DebugLog.add("相机 Wi-Fi 连续恢复 $wifiRejoins 次仍断开，停止自动重连")
-            throw TransferEngine.FatalConnectionException(getString(R.string.ex_wifi_loop))
-        }
-        wifiRejoins++
         checkWifiEnabled()
+        // Drop the old callback first: while it is registered Android keeps retrying the camera SSID as soon
+        // as its beacon appears, joining the AP before the camera is ready and feeding the reconnect loop.
+        unregisterNetwork()
         // The camera shuts its AP off ~3.2-3.4 s after the phone leaves. Joining just before that
         // made the join fail, which made the app ask for the AP again in a loop.
         val lost = wifiLostAt
@@ -1252,35 +1407,13 @@ class TransferService : Service() {
             // launchWifi reads the real AP state first and asks the camera to turn it on only if needed.
             val c = FujiBle.launchWifi(link, blePairing?.red ?: false, 25_000, bleQuietLog)
             cameraWifiOff = false
-            var last: IOException? = null
-            for (attempt in 1..2) {
-                if (cancelRequested) throw TransferEngine.CancelledException()
-                try {
-                    joinCameraWifi(c.ssid, PatternMatcher.PATTERN_LITERAL, c.passphrase, c.bssid, 1)
-                    return wifiNetwork ?: throw IOException(getString(R.string.ex_wifi_lost))
-                } catch (e: TransferEngine.CancelledException) {
-                    throw e
-                } catch (e: WifiRejected) {
-                    throw e
-                } catch (e: IOException) {
-                    last = e
-                    if (attempt == 1) {
-                        DebugLog.add("恢复连接未成功（${e.message}），稍后再试")
-                        try {
-                            Thread.sleep(1200)
-                        } catch (ie: InterruptedException) {
-                            Thread.currentThread().interrupt()
-                            throw TransferEngine.CancelledException()
-                        }
-                    }
-                }
-            }
-            throw last ?: IOException(getString(R.string.ex_wifi_lost))
-        } catch (e: WifiRejected) {
-            // The transfer engine may retry a lost socket. A dismissed system request
-            // must not reopen the picker on the next socket attempt.
-            if (!listing) engine?.let { loseGallery(it, getString(R.string.ex_wifi_rejected)) }
-            throw TransferEngine.CancelledException()
+            waitForCameraHotspot()
+            joinCameraWifi(c.ssid, PatternMatcher.PATTERN_LITERAL, c.passphrase, c.bssid, wifiRejoins)
+            return wifiNetwork ?: throw IOException(getString(R.string.ex_wifi_lost))
+        } catch (e: WifiRequestEnded) {
+            val reason = e.message ?: getString(R.string.ex_wifi_rejected)
+            endConnection(message = reason, detail = reason)
+            throw TransferEngine.FatalConnectionException(reason)
         }
     }
 
@@ -1326,39 +1459,8 @@ class TransferService : Service() {
     @Synchronized private fun usbDetached(watch: UsbWatch, reason: String) {
         val st = TransferState
         if (watch !== usbWatch || st.connectionLabel != "USB") return
-        val eng = engine ?: return
-        stopUsbWatch()
         UsbCamera.log("相机已拔出 ($reason) 读取列表=$listing 忙碌=${st.busy} 删除中=${st.deleting}")
-        cancelRequested = true
-        viewCancel = true
-        st.deleteStop = true
-        eng.stopReads()
-        pendingView.set(-1)
-        pendingPreviews.set(null)
-        pendingDownloads.clear()
-        st.connected = false
-        st.busy = false
-        st.listing = false
-        st.viewHandle = -1
-        st.viewFile = null
-        st.objects = emptyList()
-        st.cardCount = 1
-        st.cardFilter = 0
-        st.retryNote = ""
-        Thumbs.reset()
-        setStatus(getString(R.string.st_not_connected))
-        eng.abort()
-        try {
-            io.execute {
-                if (engine !== eng) return@execute
-                teardown()
-                setStatus(getString(R.string.st_not_connected))
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-            }
-        } catch (_: RejectedExecutionException) {
-            // The service is already shutting down.
-        }
+        endConnection(abort = true)
     }
 
     // USB only. A confirmation belongs to this exact listing and engine.
@@ -1429,11 +1531,12 @@ class TransferService : Service() {
     private fun download(handles: LongArray) {
         val eng = synchronized(this) {
             val active = engine
+            if (cancelRequested) return
             if (active == null || !TransferState.connected) {
                 setStatus(getString(R.string.st_not_connected))
                 return
             }
-            cancelRequested = false
+            cancelDownload = false
             TransferState.stopAfterCurrent = false
             TransferState.busy = true
             active
@@ -1472,7 +1575,7 @@ class TransferService : Service() {
         }
         try {
             for ((i, listed) in wanted.withIndex()) {
-                if (cancelRequested) break
+                if (cancelRequested || cancelDownload) break
                 if (TransferState.stopAfterCurrent && i > 0) {
                     stoppedAfter = true
                     DebugLog.add("  按要求在 ${wanted[i - 1].filename} 完成后停止")
@@ -1517,7 +1620,7 @@ class TransferService : Service() {
                 } catch (e: IOException) {
                     failed++
                     setStatus("${listed.filename}: ${e.message}", error = true)
-                    if (cameraWifiOff) {
+                    if (cameraWifiOff || (TransferState.connectionLabel == "Wi-Fi" && wifiNetwork == null)) {
                         // the camera switched its Wi-Fi off: the next files cannot come either
                         droppedByCamera = true
                         droppedScreenOff = screenOff
@@ -1547,7 +1650,7 @@ class TransferService : Service() {
                 saved = saved.toList(),
                 left = TransferState.batch.filter { it.handle !in savedHandles },
                 failed = failed,
-                cancelled = cancelRequested,
+                cancelled = cancelRequested || cancelDownload,
                 stoppedAfterFile = stoppedAfter,
                 bytes = saved.sumOf { it.size },
                 millis = total / 1_000_000,
@@ -1558,21 +1661,21 @@ class TransferService : Service() {
                 frames = AutoFrame.submit(this, prefs, localPhotos, allowReplacement),
             )
             TransferState.stopAfterCurrent = false
-            TransferState.busy = false
+            synchronized(this) { TransferState.busy = cancelRequested }
             TransferState.progressName = ""
             val msg = when {
-                cancelRequested -> getString(R.string.st_cancelled, ok)
+                cancelRequested || cancelDownload -> getString(R.string.st_cancelled, ok)
                 stoppedAfter -> getString(R.string.st_stopped, ok)
                 droppedByCamera -> getString(R.string.st_dropped, ok)
                 failed > 0 -> getString(R.string.st_done_errors, ok, failed)
                 else -> getString(R.string.st_done, ok)
             }
-            setStatus(msg, error = failed > 0, steady = !cancelRequested && !droppedByCamera && failed == 0)
+            setStatus(msg, error = failed > 0, steady = !cancelRequested && !cancelDownload && !droppedByCamera && failed == 0)
             // the notification says what is left to do, in the app's words
             val onPhone = resources.getQuantityString(R.plurals.notif_on_phone, ok, ok)
             val doneTitle = resources.getQuantityString(R.plurals.notif_done_title, ok, ok)
             val (title, text) = when {
-                cancelRequested -> getString(R.string.notif_cancelled) to onPhone
+                cancelRequested || cancelDownload -> getString(R.string.notif_cancelled) to onPhone
                 droppedByCamera -> getString(R.string.drop_title) to
                     (onPhone + (if (partialName.isNotEmpty()) " " + getString(R.string.notif_partial, partialName, partialPercent) else "") +
                         " " + getString(R.string.notif_tap_resume))
@@ -1580,6 +1683,9 @@ class TransferService : Service() {
                 else -> doneTitle to getString(R.string.notif_where, SaveFolder.describe(this))
             }
             updateNotification(text, 0, 0, force = true, title = title)
+            if (!listing && TransferState.connectionLabel == "Wi-Fi" && (cameraWifiOff || wifiNetwork == null)) {
+                loseGallery(eng, getString(R.string.ex_wifi_lost))
+            }
         }
     }
 
@@ -1598,7 +1704,7 @@ class TransferService : Service() {
             (wallNanos - st.nanos) / 1e9, if (st.retries > 0) "，中断后续传 ${st.retries} 次" else ""))
     }
 
-    private fun listener() = object : TransferEngine.Listener {
+    private fun listener(download: Boolean = false) = object : TransferEngine.Listener {
         override fun onProgress(info: ObjectInfo?, done: Long, total: Long) {
             TransferState.progressDone = done
             TransferState.progressTotal = total
@@ -1629,7 +1735,7 @@ class TransferService : Service() {
             setStatus(getString(R.string.st_unstable, attempt, cause?.message.orEmpty()))
         }
 
-        override fun isCancelled() = cancelRequested
+        override fun isCancelled() = cancelRequested || (download && cancelDownload)
     }
 
     // ------------------------------------------------------------------ thumbnails
@@ -1639,6 +1745,7 @@ class TransferService : Service() {
      * shown through what the viewer can decode; the file itself is the camera's, untouched.
      */
     private fun runPendingView(): Boolean {
+        if (livePending) return false
         val h = pendingView.getAndSet(-1)
         if (h < 0) return false
         val eng = engine ?: return false
@@ -1711,11 +1818,16 @@ class TransferService : Service() {
     private fun runPendingPreviews(): Boolean {
         var any = false
         while (true) {
+            if (livePending) return any
             val hs = pendingPreviews.getAndSet(null) ?: return any
             val eng = engine ?: return any
             if (!TransferState.connected) return any
             val byHandle = TransferState.objects.associateBy { it.handle }
-            for (h in hs) {
+            for ((index, h) in hs.withIndex()) {
+                if (livePending) {
+                    pendingPreviews.compareAndSet(null, hs.copyOfRange(index, hs.size))
+                    return any
+                }
                 if (pendingPreviews.get() != null) break // newer request: serve it first
                 val info = byHandle[h] ?: continue
                 if (!Previews.applies(info)) continue
@@ -1791,8 +1903,14 @@ class TransferService : Service() {
     private fun startPositionScan(eng: TransferEngine, album: List<ObjectInfo>) {
         val st = TransferState
         val photos = album.filter { Previews.applies(it) && it.captureDate.isNotBlank() }
-        // Keep each card's newest-first order without switching cards between paired JPEG/RAF shots.
-        val queue = photos.filterNot { st.meta.containsKey(MetaStore.key(it)) }.sortedBy { it.cardSlot() }
+        // One queue per card, each newest-first like the album. The card selected now is read first; the other
+        // card waits for its turn. Background reading therefore does not switch card back and forth with the
+        // user's thumbnails/previews (a switch reconfigures the gallery and costs about half a second).
+        val pending = LinkedHashMap<Int, MutableList<ObjectInfo>>()
+        for (p in photos) {
+            if (!st.meta.containsKey(MetaStore.key(p))) pending.getOrPut(p.cardSlot()) { ArrayList() }.add(p)
+        }
+        var remaining = pending.values.sumOf { it.size }
         fun clock() = android.os.SystemClock.elapsedRealtime()
         val started = clock()
         var cameraMs = 0L
@@ -1801,17 +1919,14 @@ class TransferService : Service() {
         var read = 0
         var stored = 0
         var lastPublish = 0L
-        var next = 0
         st.metaTotal = photos.size
-        st.metaDone = photos.size - queue.size
-        st.metaScanning = queue.isNotEmpty()
+        st.metaDone = photos.size - remaining
+        st.metaScanning = remaining > 0
         st.metaVersion++
         if (!st.metaScanning) return
         fun foregroundWork(): Boolean {
-            val wifiAge = System.currentTimeMillis() - DebugLog.wifiJoinedAt
-            return screenOff || st.deleting || st.busy || listing || Thumbs.hasRequests() ||
-                pendingView.get() >= 0 || pendingPreviews.get() != null || pendingDownloads.isNotEmpty() ||
-                (st.connectionLabel != "USB" && wifiAge in 15000L..21000L)
+            return livePending || screenOff || st.deleting || st.busy || listing || Thumbs.hasRequests() ||
+                pendingView.get() >= 0 || pendingPreviews.get() != null || pendingDownloads.isNotEmpty()
         }
         fun schedule(wait: Long) {
             if (io.isShutdown || eng !== engine || st.objects !== album) return
@@ -1827,35 +1942,53 @@ class TransferService : Service() {
                             st.metaScanning = false
                         } else {
                             // Downloads and preview recovery may have populated the cache since listing.
-                            while (next < queue.size && st.meta.containsKey(MetaStore.key(queue[next]))) next++
-                            val group = queue.subList(next, minOf(next + 10, queue.size))
-                            val before = clock()
-                            val values = if (group.isEmpty()) emptyList() else eng.readPhotoMetadata(group) {
-                                cancelRequested || eng !== engine || st.objects !== album ||
-                                    foregroundWork() || clock() - before >= 400L
+                            for (list in pending.values) {
+                                while (list.isNotEmpty() && st.meta.containsKey(MetaStore.key(list[0]))) {
+                                    list.removeAt(0)
+                                    remaining--
+                                }
                             }
-                            val after = clock()
-                            cameraMs += after - before
-                            read += values.size
-                            val processed = group.take(values.size)
-                            if (eng !== engine || !st.connected || st.objects !== album) return@schedule
-                            val entries = mutableMapOf<String, Meta>()
-                            processed.forEachIndexed { index, item ->
-                                val info = values.getOrNull(index) ?: return@forEachIndexed
-                                if (st.meta[MetaStore.key(item)]?.hasPosition == true) return@forEachIndexed
-                                val meta = Meta(info.lat, info.lon, null, info.orientation)
-                                if (meta.hasPosition || info.directoryComplete) entries[MetaStore.key(item)] = meta
+                            val active = eng.activeCard()
+                            val slot = if (pending[active]?.isNotEmpty() == true) active else {
+                                pending.entries.firstOrNull { it.value.isNotEmpty() }?.key ?: 0
                             }
-                            if (entries.isNotEmpty()) {
-                                metaStore.put(entries)
-                                st.meta.putAll(entries)
-                                processed.filter { (entries[MetaStore.key(it)]?.orient ?: 0) > 1 }.forEach(Thumbs::forget)
+                            val list = pending[slot]
+                            val group = if (list == null) emptyList() else list.subList(0, minOf(10, list.size)).toList()
+                            if (group.isEmpty()) {
+                                st.metaDone = photos.size - remaining
+                                st.metaScanning = remaining > 0
+                            } else {
+                                val before = clock()
+                                val values = eng.readPhotoMetadata(group) {
+                                    cancelRequested || eng !== engine || st.objects !== album ||
+                                        foregroundWork() || clock() - before >= 400L
+                                }
+                                val after = clock()
+                                cameraMs += after - before
+                                read += values.size
+                                val processed = group.take(values.size)
+                                if (eng !== engine || !st.connected || st.objects !== album) return@schedule
+                                val entries = mutableMapOf<String, Meta>()
+                                processed.forEachIndexed { index, item ->
+                                    val info = values.getOrNull(index) ?: return@forEachIndexed
+                                    if (st.meta[MetaStore.key(item)]?.hasPosition == true) return@forEachIndexed
+                                    val meta = Meta(info.lat, info.lon, null, info.orientation)
+                                    if (meta.hasPosition || info.directoryComplete) entries[MetaStore.key(item)] = meta
+                                }
+                                if (entries.isNotEmpty()) {
+                                    metaStore.put(entries)
+                                    st.meta.putAll(entries)
+                                    processed.filter { (entries[MetaStore.key(it)]?.orient ?: 0) > 1 }.forEach(Thumbs::forget)
+                                }
+                                stored += entries.size
+                                storeMs += clock() - after
+                                if (processed.isNotEmpty() && list != null) {
+                                    list.subList(0, processed.size).clear()
+                                    remaining -= processed.size
+                                }
+                                st.metaDone = photos.size - remaining
+                                st.metaScanning = remaining > 0
                             }
-                            stored += entries.size
-                            storeMs += clock() - after
-                            next += processed.size
-                            st.metaDone = photos.size - queue.size + next
-                            st.metaScanning = next < queue.size
                         }
                     } catch (e: Exception) {
                         if (eng !== engine || !st.connected) return@schedule
@@ -1863,10 +1996,11 @@ class TransferService : Service() {
                         st.metaScanning = false
                     }
                     val now = android.os.SystemClock.elapsedRealtime()
-                    if (!st.metaScanning || next - logged >= 100) {
+                    val scanned = photos.size - remaining
+                    if (!st.metaScanning || scanned - logged >= 100) {
                         DebugLog.add("照片信息：进度 ${st.metaDone}/${st.metaTotal}，读取 $read，缓存 $stored，" +
                             "相机读取 ${cameraMs}ms，写入 ${storeMs}ms，等待及让行 ${now - started - cameraMs - storeMs}ms")
-                        logged = next
+                        logged = scanned
                     }
                     if (!st.metaScanning || now - lastPublish > 850) {
                         st.metaVersion++
@@ -1881,12 +2015,13 @@ class TransferService : Service() {
     }
 
     private fun scheduleThumbs() {
-        if (listing || TransferState.deleting || !TransferState.connected) return
+        if (livePending || cancelRequested || listing || TransferState.deleting || !TransferState.connected) return
         if (engine == null || !thumbScheduled.compareAndSet(false, true)) return
         try {
+            val id = owner
             io.execute {
                 thumbScheduled.set(false)
-                drainThumbs()
+                if (id == owner && !cancelRequested) drainThumbs()
             }
         } catch (e: RejectedExecutionException) {
             thumbScheduled.set(false)
@@ -1908,8 +2043,9 @@ class TransferService : Service() {
         var any = false
         val preferFuji = TransferState.connectionLabel != "USB" // XApp uses 0x9055 over Wi-Fi, GetThumb over USB
         for (n in 0 until 8) {
-            if (!TransferState.connected || engine !== eng || TransferState.deleting) return any
-            val quick = Thumbs.next()
+            if (livePending || !TransferState.connected || engine !== eng || TransferState.deleting) return any
+            val active = if (TransferState.cardCount == 2) eng.activeCard() else 0
+            val quick = Thumbs.next(active, onlyPreferred = listing && TransferState.cardCount == 2)
             val info = quick ?: (if (!preferFuji) Thumbs.nextUpgrade() else null) ?: return any
             any = true
             val t0 = System.currentTimeMillis()
@@ -1984,40 +2120,12 @@ class TransferService : Service() {
         if (!cancelRequested) setStatus(getString(if (listing) R.string.st_listing else R.string.st_connected), steady = true)
     }
 
-    /** The Wi-Fi join (DebugLog.wifiJoinedAt) whose quiet window was already logged. */
-    private var quietLoggedFor = 0L
-
-    /**
-     * EXPERIMENT. Every log of 3–4 Nov shows the link stalling about 18 s after the phone joins the camera's
-     * Wi-Fi (13:44: a 64 KiB read took 4.3 s across w+18; 13:57: 1 MiB pieces of 1.1 and 0.9 s at w+17.9 and
-     * w+18.8, against 0.3 s around them), and three times (16:41, 16:53, 23:13) Android then dropped the socket and
-     * reset the address, and the camera turned its Wi-Fi off. Cause unknown. Background work (listing, thumbnails,
-     * EXIF scan, previews) waits from w+15.5 to w+21, so nothing of ours is in flight then; downloads asked by the
-     * user are not held. The log says whether drops still come.
-     */
-    private fun quietAroundEighteen() {
-        val joined = DebugLog.wifiJoinedAt
-        if (joined <= 0) return
-        val age = System.currentTimeMillis() - joined
-        if (age < 15_500 || age >= 21_000) return
-        if (quietLoggedFor != joined) {
-            quietLoggedFor = joined
-            DebugLog.add("  加入相机 Wi-Fi 约 18 秒后测试性暂停，直至第 21 秒")
-        }
-        try {
-            Thread.sleep(21_000 - age)
-        } catch (e: InterruptedException) {
-            Thread.currentThread().interrupt()
-        }
-    }
-
     /**
      * Keeps the camera relaxed between previews. 3 Nov, 16:41: six previews back to back (8.5 s, ~17 MB, the
      * camera's mode switched at each) and the X-M5 dropped its Wi-Fi. So: 0.7 s between two previews, and 2.5 s
      * after three close together (like the background scan's pauses). False if interrupted.
      */
     private fun pacePreview(): Boolean {
-        quietAroundEighteen()
         val since = System.currentTimeMillis() - previewEndedAt
         if (since > 4000) previewBurst = 0
         val need = if (previewBurst >= 3) 2500L else 700L
@@ -2108,7 +2216,7 @@ class TransferService : Service() {
         try {
             val pfd = resolver.openFileDescriptor(uri, "rw") ?: throw IOException(getString(R.string.ex_cannot_open))
             // AutoCloseOutputStream owns the descriptor: closing the stream closes it, once
-            ParcelFileDescriptor.AutoCloseOutputStream(pfd).use { out -> eng.download(info, out.channel, listener()) }
+            ParcelFileDescriptor.AutoCloseOutputStream(pfd).use { out -> eng.download(info, out.channel, listener(download = true)) }
         } catch (e: IOException) {
             throw e // camera or connection: the item stays for the next attempt
         } catch (e: Exception) {
@@ -2158,130 +2266,125 @@ class TransferService : Service() {
 
     // ------------------------------------------------------------------ lifecycle helpers
 
-    private fun galleryNetworkLost(reason: String) {
+    @Synchronized private fun galleryNetworkLost(reason: String) {
         // Listing and active transfers own their retry/resume logic. An idle gallery
         // otherwise has no request in flight to notice that the hotspot disappeared.
-        if (listing || TransferState.busy || TransferState.connectionLabel != "Wi-Fi") return
+        if (listing || TransferState.busy || setupThread != null || TransferState.connectionLabel != "Wi-Fi") return
         engine?.let { loseGallery(it, reason) }
     }
 
     @Synchronized private fun loseGallery(eng: TransferEngine, reason: String) {
         if (engine !== eng || !TransferState.connected || cancelRequested) return
         DebugLog.add("相册会话已结束：$reason")
-        LiveFeed.current?.stop()
+        endConnection(message = getString(R.string.gallery_disconnected), detail = reason, abort = true)
+    }
+
+    // All exit paths claim the same generation. Only the serial IO worker releases its resources.
+    @Synchronized private fun endConnection(
+        user: Boolean = false,
+        message: String? = null,
+        detail: String = "",
+        abort: Boolean = false,
+    ) {
+        val id = owner
+        if (!connections.beginClose(id)) return
         cancelRequested = true
-        eng.stopReads()
+        TransferState.disconnecting = true
+        TransferState.busy = true
         TransferState.connected = false
-        TransferState.busy = false
-        TransferState.listing = false
-        TransferState.errorDetail = reason
+        TransferState.deleteStop = true
+        TransferState.publish()
+        LiveFeed.current?.stop()
+        viewCancel = true
         pendingView.set(-1)
         pendingPreviews.set(null)
         pendingDownloads.clear()
-        Thumbs.reset()
-        setStatus(getString(R.string.gallery_disconnected), error = true)
-        eng.abort()
-        try {
-            io.execute {
-                if (engine !== eng) return@execute
-                teardown()
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
+        joining?.completeExceptionally(TransferEngine.CancelledException())
+        setupThread?.takeUnless { it === Thread.currentThread() }?.interrupt()
+        val eng = engine
+        eng?.stopReads()
+        // The deadline only touches captured resources, never the next connection or its state.
+        val deadline = deadlines.schedule({
+            if (!abort) DebugLog.add("连接 #$id 等待会话结束超时，关闭在途连接")
+            eng?.abort()
+        }, if (abort) 0L else CLOSE_SESSION_WAIT_MS, TimeUnit.MILLISECONDS)
+        io.execute {
+            Thread.interrupted()
+            try {
+                stopUsbWatch()
+                if (eng != null) {
+                    if (user) {
+                        val confirmed = eng.disconnect()
+                        DebugLog.add("连接 #$id CloseSession 确认=$confirmed")
+                    } else {
+                        if (abort) deadline.get()
+                        eng.close()
+                    }
+                }
+                deadline.cancel(false)
+                val link = ble
+                val pairing = blePairing
+                if (user && link != null && link.isConnected && pairing != null) {
+                    val timeout = deadlines.schedule({ link.close() }, 3, TimeUnit.SECONDS)
+                    try {
+                        val sent = FujiBle.notifyUserStop(link, pairing.red, bleQuietLog)
+                        DebugLog.add("连接 #$id 蓝牙停止通知写入完成=$sent")
+                    } finally {
+                        timeout.cancel(false)
+                    }
+                }
+            } catch (e: Exception) {
+                DebugLog.add("连接 #$id 退出异常：$e")
+                eng?.abort()
+            } finally {
+                deadline.cancel(false)
+                unregisterNetwork()
+                closeBle()
+                engine = null
+                blePairing = null
+                usbMedia = null
+                DebugLog.wifiJoinedAt = 0L
+                runCatching { releaseLocks() }.onFailure { DebugLog.detail("释放连接锁失败：$it") }
+                mainExecutor.execute finish@{
+                    if (owner != id || !connections.release(id)) return@finish
+                    owner = 0
+                    LocationSyncService.transferFinished()
+                    TransferState.metaScanning = false
+                    TransferState.metaVersion++
+                    TransferState.objects = emptyList()
+                    TransferState.viewHandle = -1
+                    TransferState.viewFile = null
+                    TransferState.cardCount = 1
+                    TransferState.cardFilter = 0
+                    TransferState.retryNote = ""
+                    TransferState.connected = false
+                    TransferState.listing = false
+                    TransferState.disconnecting = false
+                    TransferState.busy = false
+                    TransferState.errorDetail = detail
+                    Thumbs.reset()
+                    DebugLog.detail("连接 #$id 清理完成")
+                    setStatus(message ?: getString(R.string.st_not_connected), error = message != null)
+                    if (!destroyed) {
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf(latestStartId)
+                    }
+                }
             }
-        } catch (_: RejectedExecutionException) {
-            // onDestroy is already closing the session.
         }
     }
 
-    private fun disconnect() {
-        val wasOnWifi = engine != null && wifiNetwork != null
-        closeSessionFirst()
-        if (wasOnWifi) tellCameraUserStopped()
-        teardown()
-        TransferState.objects = emptyList()
-        TransferState.connected = false
-        TransferState.busy = false
-        setStatus(getString(R.string.st_not_connected))
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
-    }
-
-    /**
-     * On "Disconnetti": CloseSession to the camera while its Wi-Fi is still there, then the rest of the teardown.
-     * 4 Nov, 13:58:50: the network was released first, CloseSession failed (connection abort), and 11 s later the
-     * phone could not join the camera's Wi-Fi again (rejected 8 times); at 13:46:55 CloseSession went through.
-     * CloseSession waits for the command in flight (a 2 MiB block, a preview). If that takes more than 1.5 s, the
-     * socket is closed under it while the camera's network is still up: before, the network went first and the
-     * socket's close never reached the camera, which then kept its connection screen for 1–2 minutes (its own
-     * timeout), while XApp's never stays. 13 Nov, 20:51 and 21:02: the position scan still held the session after
-     * 1.5 s (a single read of one shot took seconds on the X-M5), the socket was closed under it, and even with the
-     * Bluetooth "stopped by the user" the camera kept its connection screen: only CloseSession ends it. So the scan
-     * stops before its next command and the command in flight gets up to 6 s; this runs off the main thread and
-     * the screen already shows "Non connesso".
-     */
-    private fun closeSessionFirst() {
-        val eng = engine ?: return
-        eng.stopReads()
-        val t0 = System.currentTimeMillis()
-        val t = Thread({ eng.close() }, "fuji-close")
-        t.start()
-        t.join(CLOSE_SESSION_WAIT_MS)
-        if (!t.isAlive) {
-            DebugLog.add("退出相机网络前已关闭会话，耗时 ${System.currentTimeMillis() - t0} ms")
-            return
-        }
-        eng.abort()
-        t.join(500)
-        Thread.sleep(200) // lets the close go out before Android drops the camera's network
-        DebugLog.add("CloseSession 在 ${CLOSE_SESSION_WAIT_MS / 1000} 秒内未完成，已在网络连接时关闭套接字")
-    }
-
-    /** Over the Bluetooth link still open, as XApp does when the person stops; at most 2 s. */
-    private fun tellCameraUserStopped() {
-        val link = ble ?: return
-        val red = blePairing?.red ?: return
-        val t = Thread({ FujiBle.notifyUserStop(link, red, bleLog) }, "fuji-ble-stop")
-        t.start()
-        t.join(2000)
-    }
-
-    private fun teardown() {
-        TransferState.metaScanning = false
-        TransferState.metaVersion++
-        stopUsbWatch()
-        DebugLog.detail("正在关闭连接 (teardown)")
-        DebugLog.wifiJoinedAt = 0L
-        joining?.completeExceptionally(IOException(getString(R.string.ex_cancelled)))
-        unregisterNetwork()
-        wifiLostAt = 0L
-        wifiRejoins = 0
-        closeBle()
-        engine?.close() // last: it waits for a connection in progress, which the steps above make fail
-        engine = null
-        usbMedia = null
-        blePairing = null
-        releaseLocks()
-        TransferState.connected = false
-    }
-
-    @SuppressLint("WakelockTimeout", "WifiManagerLeak")
+    @SuppressLint("WakelockTimeout")
     private fun acquireLocks() {
         if (wakeLock == null) {
             wakeLock = getSystemService(PowerManager::class.java)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "fujixfer:transfer").apply { acquire() }
         }
-        val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-        if (wifiLock == null) {
-            @Suppress("DEPRECATION")
-            wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "fujixfer:wifi").apply { acquire() }
-        }
-        // Low latency turns the Wi-Fi power save off, but Android applies it only while the app is in the
-        // foreground with the screen on; HIGH_PERF above is deprecated and may do nothing on recent Android.
-        // Neither is known to help with the screen off: the log says which locks are held, not that they work.
-        if (wifiLowLatency == null) {
-            wifiLowLatency = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "fujixfer:wifi-ll").apply { acquire() }
-            DebugLog.add("  已获取高性能和低延迟 Wi-Fi 锁")
-        }
+        // No WifiLock of any mode here. On this Qualcomm phone / Android 17 ROM both
+        // WIFI_MODE_FULL_HIGH_PERF and WIFI_MODE_FULL_LOW_LATENCY make the firmware refuse host
+        // scans with error -7 "Scan aborted" while the app is in the foreground, which breaks the
+        // system "device search" dialog and the Wi-Fi settings list. The partial wake lock and the
+        // foreground service keep the transfer alive; a Wi-Fi lock is not required for that.
     }
 
     /**
@@ -2307,14 +2410,11 @@ class TransferService : Service() {
     private fun releaseLocks() {
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
-        wifiLock?.let { if (it.isHeld) it.release() }
-        wifiLock = null
-        wifiLowLatency?.let { if (it.isHeld) it.release() }
-        wifiLowLatency = null
     }
 
     /** [steady]: a state the gallery shows quietly ("Connesso", "Finito"), not as a passing line under the bar. */
     private fun setStatus(s: String, error: Boolean = false, steady: Boolean = false) {
+        if (cancelRequested && owner != 0L) return
         TransferState.statusSteady = steady
         DebugLog.add((if (error) "错误" else "» ") + s)
         TransferState.statusIsError = error

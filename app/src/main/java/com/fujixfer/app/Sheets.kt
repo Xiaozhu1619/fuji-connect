@@ -23,8 +23,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,6 +38,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 
 // ------------------------------------------------------------------ stringResource(R.string.cancel_dl_title)
 
@@ -130,8 +136,25 @@ class DisconnectInfo(val camera: String, val since: String, val usb: Boolean)
 @Composable
 fun DisconnectSheet(info: DisconnectInfo, onStay: () -> Unit, onDisconnect: () -> Unit) {
     val c = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var closing by remember { mutableStateOf(false) }
+    // Every action lets the sheet slide down to its hidden position before the dialog is removed.
+    fun dismiss(after: () -> Unit) {
+        if (closing) return
+        closing = true
+        scope.launch {
+            try {
+                sheetState.hide()
+            } finally {
+                after()
+            }
+        }
+    }
     ModalBottomSheet(
-        onDismissRequest = onStay, containerColor = c.surfaceContainer, contentColor = c.onSurface,
+        onDismissRequest = { dismiss(onStay) },
+        sheetState = sheetState,
+        containerColor = c.surfaceContainer, contentColor = c.onSurface,
         scrimColor = Color.Black.copy(alpha = .28f),
         shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
         dragHandle = null,
@@ -158,9 +181,9 @@ fun DisconnectSheet(info: DisconnectInfo, onStay: () -> Unit, onDisconnect: () -
                 Text(stringResource(R.string.disc_again), color = c.onSurfaceVariant, style = type(13, 20))
             }
             Row(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                FujiButton(stringResource(R.string.disconnect_short), onDisconnect, Modifier.weight(1f),
+                FujiButton(stringResource(R.string.disconnect_short), { dismiss(onDisconnect) }, Modifier.weight(1f),
                     ButtonKind.Outlined, height = 48.dp, contentColor = c.error, shape = RoundedCornerShape(14.dp))
-                FujiButton(stringResource(R.string.stay_connected), onStay, Modifier.weight(1f),
+                FujiButton(stringResource(R.string.stay_connected), { dismiss(onStay) }, Modifier.weight(1f),
                     ButtonKind.Filled, height = 48.dp, shape = RoundedCornerShape(14.dp))
             }
         }

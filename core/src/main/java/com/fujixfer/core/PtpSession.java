@@ -29,7 +29,6 @@ public final class PtpSession implements Closeable {
 
     private final PtpLink link;
     private int transactionId = 0;
-    private boolean checkingDelete;
     private java.util.function.Consumer<String> usbTrace;
     private String usbModel = "";
     private int usbCards = 1;
@@ -161,9 +160,9 @@ public final class PtpSession implements Closeable {
             long len = Ptp.u32(hdr, 0);
             int type = Ptp.u16(hdr, 4);
             int code = Ptp.u16(hdr, 6);
-            if (checkingDelete && (type == Ptp.TYPE_DATA || type == Ptp.TYPE_RESPONSE)
+            if ((type == Ptp.TYPE_DATA || type == Ptp.TYPE_RESPONSE)
                     && (Ptp.u32(hdr, 8) != Integer.toUnsignedLong(tid) || (type == Ptp.TYPE_DATA && code != opcode))) {
-                throw new IOException("Unexpected PTP reply during deletion");
+                throw new IOException("Unexpected PTP reply: transaction " + Ptp.u32(hdr, 8) + ", expected " + tid);
             }
             if (len < Ptp.HEADER_SIZE) throw new IOException("Malformed PTP container, length " + len);
             long payload = len - Ptp.HEADER_SIZE;
@@ -187,6 +186,7 @@ public final class PtpSession implements Closeable {
                     break;
                 }
                 case Ptp.TYPE_RESPONSE: {
+                    if (payload > 20 || payload % 4 != 0) throw new IOException("Invalid PTP response length " + len);
                     byte[] p = new byte[(int) payload];
                     if (p.length > 0) link.readFully(p, 0, p.length);
                     long[] rp = new long[p.length / 4];
@@ -277,6 +277,7 @@ public final class PtpSession implements Closeable {
                 throw new IOException("Pipelined answer out of order: transaction " + tid + ", expected " + expected);
             }
             if (type == Ptp.TYPE_DATA) {
+                if (code != opcode) throw new IOException("Unexpected pipelined PTP opcode " + code);
                 if (payload > MAX_BUFFERED_DATA) throw new IOException("Data phase too large to buffer: " + payload);
                 if (buffered == null) buffered = new ByteArrayOutputStream((int) payload);
                 long left = payload;
@@ -287,6 +288,7 @@ public final class PtpSession implements Closeable {
                     left -= take;
                 }
             } else if (type == Ptp.TYPE_RESPONSE) {
+                if (payload > 20 || payload % 4 != 0) throw new IOException("Invalid PTP response length " + len);
                 byte[] p = new byte[(int) payload];
                 if (p.length > 0) link.readFully(p, 0, p.length);
                 long[] rp = new long[p.length / 4];
@@ -532,23 +534,18 @@ public final class PtpSession implements Closeable {
     synchronized DeleteResult deletePhoto(ObjectInfo expected, java.util.function.BooleanSupplier cancelled) throws IOException {
         if (fujiWifi != null || expected.usbSlot == 0) return DeleteResult.UNSUPPORTED;
         if (!expected.isDeletablePhoto()) return DeleteResult.STALE;
-        checkingDelete = true;
-        try {
-            long raw = expected.handle;
-            byte[] data = ok(Ptp.OC_GET_OBJECT_INFO, new long[]{raw}, null).data;
-            ObjectInfo current = parseObjectInfo(expected.handle, data);
-            if (current.storageId != expected.storageId || current.parentHandle != expected.parentHandle || current.format != expected.format
-                    || current.width != expected.width || current.height != expected.height
-                    || !current.sameFileAs(expected)) return DeleteResult.STALE;
-            if (Ptp.u16(data, 6) != 0) return DeleteResult.PROTECTED;
-            if (cancelled.getAsBoolean()) return DeleteResult.STALE;
-            ok(Ptp.OC_DELETE_OBJECT, new long[]{raw, 0}, null);
-            // A body can acknowledge a no-op or reuse the handle. Neither case permits reusing the list.
-            Response check = transact(Ptp.OC_GET_OBJECT_INFO, new long[]{raw}, null);
-            return check.code == Ptp.RC_INVALID_OBJECT_HANDLE ? DeleteResult.DELETED : DeleteResult.UNKNOWN;
-        } finally {
-            checkingDelete = false;
-        }
+        long raw = expected.handle;
+        byte[] data = ok(Ptp.OC_GET_OBJECT_INFO, new long[]{raw}, null).data;
+        ObjectInfo current = parseObjectInfo(expected.handle, data);
+        if (current.storageId != expected.storageId || current.parentHandle != expected.parentHandle || current.format != expected.format
+                || current.width != expected.width || current.height != expected.height
+                || !current.sameFileAs(expected)) return DeleteResult.STALE;
+        if (Ptp.u16(data, 6) != 0) return DeleteResult.PROTECTED;
+        if (cancelled.getAsBoolean()) return DeleteResult.STALE;
+        ok(Ptp.OC_DELETE_OBJECT, new long[]{raw, 0}, null);
+        // A body can acknowledge a no-op or reuse the handle. Neither case permits reusing the list.
+        Response check = transact(Ptp.OC_GET_OBJECT_INFO, new long[]{raw}, null);
+        return check.code == Ptp.RC_INVALID_OBJECT_HANDLE ? DeleteResult.DELETED : DeleteResult.UNKNOWN;
     }
 
     static ObjectInfo parseObjectInfo(long handle, byte[] d) throws IOException {
@@ -603,21 +600,35 @@ public final class PtpSession implements Closeable {
         if (fujiWifi != null) fujiWifi.partialReadCompleted();
     }
 
-    public void closeSession() {
-        if (!open) return;
+    public synchronized boolean closeSession() {
+        if (!open) return false;
         try {
-            transact(Ptp.OC_CLOSE_SESSION, null, null);
-        } catch (IOException ignored) {
-            // link may already be dead
+            ok(Ptp.OC_CLOSE_SESSION, null, null);
+            return true;
+        } catch (IOException e) {
+            java.util.function.Consumer<String> log = wire;
+            if (log != null) log.accept("CloseSession 未确认：" + e.getMessage());
+            return false;
+        } finally {
+            open = false;
         }
-        open = false;
     }
 
     @Override
     public void close() {
+        finish(false);
+    }
+
+    /** Only an intentional disconnect ends the camera's Wi-Fi function, never a retry. */
+    boolean finish(boolean goodbye) {
         if (fujiWifi != null) fujiWifi.closeLiveView();
-        closeSession();
-        link.close();
+        try {
+            boolean acknowledged = closeSession();
+            if (acknowledged && goodbye && link instanceof FujiTcpLink) ((FujiTcpLink) link).goodbye();
+            return acknowledged;
+        } finally {
+            link.close();
+        }
     }
 
     /**

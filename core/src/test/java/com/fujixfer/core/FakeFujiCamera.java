@@ -112,6 +112,10 @@ final class FakeFujiCamera implements Closeable {
     /** Number of event polls per connection that still report CameraState 0 (waiting for access). */
     volatile int accessPolls = 0;
     volatile boolean retainedSession;
+    volatile int closeResponse = Ptp.RC_OK;
+    final AtomicInteger closeRequests = new AtomicInteger();
+    final java.util.concurrent.CountDownLatch goodbye = new java.util.concurrent.CountDownLatch(1);
+    final java.util.concurrent.CountDownLatch initReceived = new java.util.concurrent.CountDownLatch(1);
     volatile boolean busyLiveVersion;
     volatile int cameraStateAfterAccess = 6;
     /** Hold the ClientState reply this long (the camera may show a dialog first). */
@@ -133,6 +137,9 @@ final class FakeFujiCamera implements Closeable {
     private ServerSocket eventServer;
     private ServerSocket liveServer;
     volatile byte[] livePacket;
+    volatile boolean dropFirstFrameSocket;
+    volatile boolean omitRemoteReply;
+    volatile int refuseLiveMode;
 
     private final ServerSocket server;
     private volatile boolean closed;
@@ -216,6 +223,11 @@ final class FakeFujiCamera implements Closeable {
                         sidePortConnections.incrementAndGet();
                         c.setSoTimeout(0);
                         if (ss == liveServer && livePacket != null) {
+                            if (dropFirstFrameSocket) {
+                                dropFirstFrameSocket = false;
+                                c.close();
+                                continue;
+                            }
                             c.getOutputStream().write(livePacket);
                             c.getOutputStream().flush();
                             c.close();
@@ -257,6 +269,7 @@ final class FakeFujiCamera implements Closeable {
                 byte[] g = new byte[16];
                 System.arraycopy(rest, 8, g, 0, 16);
                 lastGuid = g;
+                initReceived.countDown();
                 if (initFailuresRemaining > 0) {
                     initFailuresRemaining--;
                     initFailsSent.incrementAndGet();
@@ -294,8 +307,13 @@ final class FakeFujiCamera implements Closeable {
             long lastInfoHandle = -1;
             while (true) {
                 byte[] hdr = new byte[12];
-                in.readFully(hdr);
+                in.readFully(hdr, 0, 8);
                 long len = Ptp.u32(hdr, 0);
+                if (len == 8 && Ptp.u32(hdr, 4) == 0xFFFFFFFFL) {
+                    if (closeRequests.get() == 1) goodbye.countDown();
+                    break;
+                }
+                in.readFully(hdr, 8, 4);
                 int type = Ptp.u16(hdr, 4);
                 int op = Ptp.u16(hdr, 6);
                 long tid = Ptp.u32(hdr, 8);
@@ -395,7 +413,16 @@ final class FakeFujiCamera implements Closeable {
                         long val = dv.length == 1 ? dv[0] & 0xFF : dv.length == 2 ? Ptp.u16(dv, 0) : Ptp.u32(dv, 0);
                         int code = (int) p[0];
                         log.add(String.format("1016 %04X=%d", code, val));
+                        if (code == FujiWifi.DPC_CAMERA_STATE && omitRemoteReply) {
+                            omitRemoteReply = false;
+                            continue;
+                        }
                         if (code == FujiWifi.DPC_CLIENT_STATE) {
+                            if (val == 22 && refuseLiveMode > 0) {
+                                refuseLiveMode--;
+                                respond(out, tid, Ptp.RC_GENERAL_ERROR);
+                                continue;
+                            }
                             if (clientStateDelayMs > 0) Thread.sleep(clientStateDelayMs);
                             awaitingGalleryVersion = clientState == 22 && val == 20;
                             clientState = (int) val;
@@ -498,8 +525,9 @@ final class FakeFujiCamera implements Closeable {
                         respond(out, tid, retainedSession ? Ptp.RC_SESSION_ALREADY_OPEN : Ptp.RC_OK);
                         break;
                     case Ptp.OC_CLOSE_SESSION:
-                        retainedSession = false;
-                        respond(out, tid, Ptp.RC_OK);
+                        closeRequests.incrementAndGet();
+                        if (closeResponse == Ptp.RC_OK) retainedSession = false;
+                        respond(out, tid, closeResponse);
                         break;
                     case Ptp.OC_GET_DEVICE_INFO:
                         getDeviceInfoCalls.incrementAndGet();

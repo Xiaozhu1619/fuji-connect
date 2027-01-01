@@ -3,8 +3,26 @@ package com.fujixfer.app;
 public final class CameraNetworkTest {
     public static void main(String[] args) {
         CameraNetwork policy = CameraNetwork.INSTANCE;
+        assert policy.remainingSettleMs(3800) == 2200;
+        assert policy.remainingSettleMs(6000) == 0;
+        assert policy.remainingSettleMs(15000) == 0;
         String ap = "AA:BB:CC:DD:EE:FF";
         String name = "FUJIFILM-X-T6";
+        assert !policy.offerWifiSettings(36, true, ap);
+        assert !policy.offerWifiSettings(37, false, ap);
+        assert !policy.offerWifiSettings(37, true, "");
+        assert policy.offerWifiSettings(37, true, ap);
+        WifiCandidates<Integer> candidates = new WifiCandidates<>();
+        assert !candidates.identity(1, true);
+        assert !candidates.ip(2, true);
+        assert candidates.identity(2, true);
+        candidates.lost(2);
+        assert !candidates.identity(2, true);
+        assert !candidates.identity(1, false);
+        assert !candidates.ip(1, true);
+        assert !candidates.ip(1, false);
+        assert !candidates.identity(1, true);
+        assert candidates.ip(1, true);
         assert policy.requestedBssid(ap, true, 1).equals(ap);
         assert policy.timeoutMs(true, ap, 1) < 33000;
         assert policy.requestedBssid(ap, true, 2).isEmpty();

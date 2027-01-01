@@ -383,6 +383,7 @@ private fun UsbBody(ui: ConnectUi) {
 // ------------------------------------------------------------------ connecting
 
 data class ConnectingUi(
+    val disconnecting: Boolean = false,
     val usb: Boolean = false,
     /** 0 Bluetooth and pairing, 1 the camera's Wi-Fi, 2 the phone joins it, 3 list of the photos. */
     val step: Int = 0,
@@ -513,7 +514,7 @@ fun errorUiFor(ctx: android.content.Context, detail: String, log: String): Error
             ),
             log,
         )
-        has(m, "网络", "热点", "rete", "network") -> ErrorUi(
+        has(m, "网络", "热点", "rete", "network", "wi-fi") -> ErrorUi(
             s(R.string.err_network_title), msg, R.drawable.ic_wifi_off,
             listOf(
                 R.drawable.ic_wifi to s(R.string.tip_network_prompt),

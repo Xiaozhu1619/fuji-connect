@@ -21,6 +21,8 @@ public final class TransferEngine {
     /** Opens a link and a PTP session (OpenSession already done). Called again after every failure. */
     public interface Connector {
         PtpSession connect() throws IOException;
+        /** Interrupt only an unfinished open. An established session can still close gracefully. */
+        default void cancelOpening() { }
     }
 
     public interface Listener {
@@ -133,10 +135,21 @@ public final class TransferEngine {
         return !options.listOneAtATime && listBatch.refusedQueue;
     }
 
+    /** Card the camera currently has selected (1 or 2), 0 when unknown or single-card. Does not open a session. */
+    public int activeCard() {
+        PtpSession s = session;
+        FujiWifi f = s == null ? null : s.fujiWifi();
+        return f == null ? 0 : f.activeCard();
+    }
+
     public synchronized PtpSession session() throws IOException {
         if (readsStopped) throw new CancelledException();
         if (session == null) {
             session = connector.connect();
+            if (readsStopped) {
+                dropSession();
+                throw new CancelledException();
+            }
             generation++;
         }
         return session;
@@ -146,6 +159,16 @@ public final class TransferEngine {
         dropSession();
     }
 
+    public synchronized boolean disconnect() {
+        if (session == null) return false;
+        try {
+            return session.finish(true);
+        } finally {
+            session = null;
+        }
+    }
+
+    private final java.util.concurrent.CountDownLatch stopped = new java.util.concurrent.CountDownLatch(1);
     private volatile boolean readsStopped;
 
     /**
@@ -154,15 +177,18 @@ public final class TransferEngine {
      */
     public void stopReads() {
         readsStopped = true;
+        stopped.countDown();
+        connector.cancelOpening();
     }
 
     /** Closes the socket under a command still running, without the lock close() waits for. */
     public void abort() {
+        connector.cancelOpening();
         PtpSession s = session;
         if (s != null) s.abortLink();
     }
 
-    private void dropSession() {
+    private synchronized void dropSession() {
         if (session != null) {
             session.close();
             session = null;
@@ -332,6 +358,7 @@ public final class TransferEngine {
                 dropSession();
                 backoff(failures);
             } catch (IOException e) {
+                if (e instanceof FatalConnectionException) throw e;
                 failures = noteFailure(info, out.size(), lastProgress, failures, e, l);
                 lastProgress = out.size();
                 stats.retries++;
@@ -376,6 +403,7 @@ public final class TransferEngine {
             } catch (PtpResponseException e) {
                 return null; // the camera answered: the caller falls back to the whole file
             } catch (IOException e) {
+                if (e instanceof FatalConnectionException) throw e;
                 last = e;
                 fuji = null;
                 dropSession();
@@ -430,6 +458,7 @@ public final class TransferEngine {
                 if (fuji != null) fuji.trace("小尺寸副本 " + info.filename + " 被拒绝：" + e.getMessage());
                 return null;
             } catch (IOException e) {
+                if (e instanceof FatalConnectionException) throw e;
                 last = e;
                 fuji = null;
                 dropSession();
@@ -526,6 +555,7 @@ public final class TransferEngine {
                         || e.getResponseCode() == Ptp.RC_OPERATION_NOT_SUPPORTED) return null;
                 throw e; // the camera answered: reconnecting would not help
             } catch (IOException e) {
+                if (e instanceof FatalConnectionException) throw e;
                 last = e;
                 dropSession();
                 if (attempt < attempts) backoff(attempt);
@@ -630,7 +660,7 @@ public final class TransferEngine {
      */
     public synchronized void galleryMode() {
         sizedGeneration = -1;
-        if (session == null) return;
+        if (readsStopped || session == null) return;
         FujiWifi fuji = session.fujiWifi();
         if (fuji == null) return;
         try {
@@ -638,6 +668,15 @@ public final class TransferEngine {
         } catch (IOException ignored) {
             // the next operation reconnects
         }
+    }
+
+    /** The next download must recheck the handle after a remote capture excursion. */
+    public synchronized FujiLiveView liveView() throws IOException {
+        if (readsStopped) throw new CancelledException();
+        sizedGeneration = -1;
+        FujiWifi camera = session().fujiWifi();
+        if (camera == null || !camera.isXApp()) throw new IOException("需要 XApp Wi-Fi 连接");
+        return camera.liveView();
     }
 
     /** False when the last listing was read without the real-size mode: its sizes are placeholders. */
@@ -731,6 +770,7 @@ public final class TransferEngine {
             } catch (PtpResponseException e) {
                 return info; // let the normal path report it
             } catch (IOException e) {
+                if (e instanceof FatalConnectionException) throw e;
                 last = e;
                 dropSession();
                 backoff(attempt);
@@ -810,6 +850,7 @@ public final class TransferEngine {
             try {
                 return info.withSize(session().getObjectSize64(info.handle));
             } catch (IOException e) {
+                if (e instanceof FatalConnectionException) throw e;
                 last = e;
                 dropSession();
                 backoff(attempt);
@@ -903,7 +944,7 @@ public final class TransferEngine {
         if (readsStopped) throw new CancelledException();
         long ms = Math.min(options.backoffMaxMs, options.backoffBaseMs << Math.min(attempt - 1, 6));
         try {
-            Thread.sleep(ms);
+            if (stopped.await(ms, java.util.concurrent.TimeUnit.MILLISECONDS)) throw new CancelledException();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new CancelledException();

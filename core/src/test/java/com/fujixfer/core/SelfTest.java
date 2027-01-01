@@ -19,6 +19,7 @@ public final class SelfTest {
     private static int failures = 0;
 
     public static void main(String[] args) throws Exception {
+        connectionLifecycle();
         basicDownload();
         cameraDeletion();
         usbVideoRanges();
@@ -52,6 +53,7 @@ public final class SelfTest {
         dateGroupsLayout();
         exifReading();
         listingPriority();
+        dualCardListingCardAffinity();
         thumbnailsDuringListing();
         genericPtpIsIgnored();
         slowClientStateAnswer();
@@ -63,6 +65,7 @@ public final class SelfTest {
         bleXAppPreLaunchSequence();
         bleLocation();
         wifiLiveView();
+        wifiLiveAfterMetadata();
         bleAdoptXAppPairing();
         immichSync();
         if (failures > 0) {
@@ -70,6 +73,60 @@ public final class SelfTest {
             System.exit(1);
         }
         System.out.println("\nALL CHECKS PASSED");
+    }
+
+    static void connectionLifecycle() throws Exception {
+        System.out.println("== cancellation, exit sequence and transaction identity");
+        try (FakeFujiCamera cam = new FakeFujiCamera()) {
+            cam.silentSockets = 1;
+            FujiTcpLink.Options opts = linkOptions();
+            TransferEngine eng = new TransferEngine(new TransferEngine.Connector() {
+                public PtpSession connect() throws IOException {
+                    return FujiTcpLink.openSession(SocketFactory.getDefault(), "127.0.0.1", cam.port(), GUID, "phone", opts);
+                }
+                public void cancelOpening() { opts.cancelOpening(); }
+            }, engineOptions());
+            java.util.concurrent.FutureTask<Boolean> task = new java.util.concurrent.FutureTask<>(() -> throwsIo(eng::session));
+            new Thread(task, "test-opening").start();
+            check("handshake in flight", cam.initReceived.await(2, java.util.concurrent.TimeUnit.SECONDS));
+            eng.stopReads();
+            check("cancel wakes blocked handshake without opening another socket",
+                    task.get(2, java.util.concurrent.TimeUnit.SECONDS) && cam.connections.get() == 1);
+            check("cancelled engine cannot reconnect", throwsIo(eng::session) && !eng.disconnect());
+        }
+        try (FakeFujiCamera cam = new FakeFujiCamera()) {
+            FujiTcpLink.Options opts = linkOptions();
+            opts.networkValid = () -> false;
+            check("invalidated network never gets another socket", throwsIo(() ->
+                    FujiTcpLink.openSession(SocketFactory.getDefault(), "127.0.0.1", cam.port(), GUID, "phone", opts))
+                    && cam.connections.get() == 0);
+        }
+        for (boolean accepted : new boolean[]{true, false}) {
+            try (FakeFujiCamera cam = new FakeFujiCamera()) {
+                cam.closeResponse = accepted ? Ptp.RC_OK : Ptp.RC_DEVICE_BUSY;
+                TransferEngine eng = engine(cam);
+                eng.session();
+                eng.stopReads();
+                check("CloseSession acknowledgement " + accepted, eng.disconnect() == accepted);
+                check("only one CloseSession", !eng.disconnect() && cam.closeRequests.get() == 1);
+                check("goodbye follows successful close only", cam.goodbye.await(500,
+                        java.util.concurrent.TimeUnit.MILLISECONDS) == accepted);
+            }
+        }
+        for (int type : new int[]{Ptp.TYPE_DATA, Ptp.TYPE_RESPONSE}) {
+            PtpSession session = new PtpSession(new PtpLink() {
+                public void write(byte[] b, int off, int len) {}
+                public void readFully(byte[] b, int off, int len) {
+                    Ptp.putU32(b, 0, 12);
+                    Ptp.putU16(b, 4, type);
+                    Ptp.putU16(b, 6, type == Ptp.TYPE_DATA ? Ptp.OC_GET_OBJECT_INFO : Ptp.RC_OK);
+                    Ptp.putU32(b, 8, type == Ptp.TYPE_DATA ? 1 : 0);
+                }
+                public void close() {}
+            });
+            check("reject wrong " + (type == Ptp.TYPE_DATA ? "data opcode" : "reply transaction"),
+                    throwsIo(() -> session.call(Ptp.OC_GET_DEVICE_INFO)));
+        }
     }
 
     // ------------------------------------------------------------------ scenarios
@@ -766,10 +823,31 @@ public final class SelfTest {
         FujiBle.Advert adv = FujiBle.Advert.parse("1234X-T4", "AA:00:00:00:00:01", md,
                 Arrays.asList(FujiBle.SVC_FILE_TRANSFER.toLowerCase()));
         check("advert recognised as legacy pairing", adv != null && !adv.red && adv.pairingMode);
+        FujiBle.Advert alternate = FujiBle.Advert.parse("1234X-H2", "A", md, List.of(FujiBle.SVC_CAMERA_INFORMATION));
+        check("camera information UUID with legacy pairing payload", alternate != null && !alternate.red
+                && alternate.pairingMode && Arrays.equals(alternate.pairingKey, adv.pairingKey));
+        check("camera information alone cannot pair", FujiBle.Advert.parse("1234X-H2", "A", null,
+                List.of(FujiBle.SVC_CAMERA_INFORMATION)) == null);
+        FakeBleCamera exit = new FakeBleCamera(false);
+        exit.add(FujiBle.SVC_CONNECTED_DEVICE_INFORMATION, FujiBle.CH_DISCONNECTED_REASON);
+        exit.add(FujiBle.SVC_CONNECTED_DEVICE_INFORMATION, FujiBle.CH_IMAGE_RECEIVE_STATE);
+        check("Bluetooth stop writes reason then receiver off", FujiBle.notifyUserStop(exit, false, QUIET)
+                && exit.writes.size() == 2 && exit.writes.get(0).ch.equals(FujiBle.CH_DISCONNECTED_REASON)
+                && Arrays.equals(exit.writes.get(0).value, new byte[]{1, 0})
+                && exit.writes.get(1).ch.equals(FujiBle.CH_IMAGE_RECEIVE_STATE)
+                && Arrays.equals(exit.writes.get(1).value, new byte[]{0}));
+        exit.transient133Writes = 1;
+        check("failed stop write is reported and second write still attempted",
+                !FujiBle.notifyUserStop(exit, false, QUIET) && exit.writes.size() == 4);
         check("short serial = first 4 chars of name", "1234".equals(adv.shortSerial));
         FakeBleCamera cam = new FakeBleCamera(false);
         cam.expectedKey = new byte[]{0x11, 0x22, 0x33, 0x44};
-        FujiBle.Pairing p = FujiBle.pair(cam, adv, "Pixel 8", QUIET);
+        StringBuilder traces = new StringBuilder();
+        FujiBle.Pairing p = FujiBle.pair(cam, adv, "Pixel 8", new FujiBle.Log() {
+            public void log(String text) { traces.append(text); }
+            public void trace(String text) { traces.append(text); }
+        });
+        check("pairing key omitted from diagnostics", !traces.toString().contains(FujiBle.hex(cam.expectedKey)));
         check("key written unchanged", Arrays.equals(cam.writesTo(FujiBle.CH_PAIRING_KEY).get(0).value, cam.expectedKey));
         check("phone name written as UTF-8 + NUL",
                 Arrays.equals(cam.writesTo(FujiBle.CH_DEVICE_NAME).get(0).value, FakeBleCamera.z("Pixel 8")));
@@ -876,6 +954,10 @@ public final class SelfTest {
                 engine.listObjects(null);
                 check("retained session with empty events reset once", !cam.retainedSession
                         && cam.log.stream().filter(line -> line.startsWith("1002 tid=")).count() == 2);
+                FujiLiveView early = engine.session().fujiWifi().liveView();
+                early.stop();
+                early.run(bytes -> {});
+                check("stop before live view cannot start capture", cam.openCaptures.get() == 0);
                 for (int pass = 0; pass < 2; pass++) {
                     FujiLiveView live = engine.session().fujiWifi().liveView();
                     List<byte[]> received = new java.util.ArrayList<>();
@@ -894,6 +976,54 @@ public final class SelfTest {
                 catch (java.io.IOException expected) { rejected = true; }
                 check("corrupt live stream returns to gallery", rejected && "1016 DF01=20".equals(lastSet(cam, "DF01"))
                         && engine.listObjects(null).size() == 1);
+            } finally { engine.close(); }
+        }
+    }
+
+    static void wifiLiveAfterMetadata() throws Exception {
+        try (FakeFujiCamera cam = new FakeFujiCamera()) {
+            byte[] jpeg = exifJpeg(false, false);
+            cam.objects.add(new FakeFujiCamera.Obj("ONE.JPG", 0x3801, jpeg, jpeg.length));
+            cam.secondCard.add(new FakeFujiCamera.Obj("TWO.JPG", 0x3801, jpeg, jpeg.length));
+            cam.livePacket = new byte[jpeg.length + 4];
+            Ptp.putU32(cam.livePacket, 0, cam.livePacket.length);
+            System.arraycopy(jpeg, 0, cam.livePacket, 4, jpeg.length);
+            int[] ports = cam.openSidePorts();
+            FujiWifi.Options options = new FujiWifi.Options();
+            options.eventPort = ports[0];
+            options.liveViewPort = ports[1];
+            TransferEngine engine = engine(cam, options, new Notes());
+            try {
+                List<ObjectInfo> list = engine.listObjects(null);
+                PtpSession original = engine.session();
+                engine.readPhotoMetadata(list.subList(0, 1), () -> false);
+                int end = cam.log.size();
+                cam.omitRemoteReply = true;
+                cam.refuseLiveMode = 1;
+                cam.dropFirstFrameSocket = true;
+                FujiLiveView live = engine.liveView();
+                List<byte[]> received = new java.util.ArrayList<>();
+                live.run(bytes -> { received.add(bytes); live.stop(); });
+                List<String> start = cam.log.subList(end, cam.log.indexOf("1016 DF01=22"));
+                check("EXIF to live verifies slot and events without a duplicate reset",
+                        !start.contains("1016 D226=0") && start.indexOf("1015 D244") >= 0
+                        && start.indexOf("1015 D244") < start.indexOf("1016 DF00=6")
+                        && start.contains("1015 D212"));
+                check("missing DF00 reply probed before one retry",
+                        start.indexOf("1016 DF00=6") < start.lastIndexOf("1015 D212")
+                        && start.lastIndexOf("1015 D212") < start.lastIndexOf("1016 DF00=6"));
+                check("transient live rejection and first socket EOF recover on same session",
+                        received.size() == 1 && Arrays.equals(received.get(0), jpeg)
+                        && engine.session() == original && cam.openCaptures.get() == 1);
+                cam.refuseLiveMode = 8;
+                end = cam.log.size();
+                boolean refused = false;
+                try { engine.liveView().run(bytes -> {}); }
+                catch (PtpResponseException expected) { refused = true; }
+                List<String> failed = cam.log.subList(end, cam.log.size());
+                check("rejected live entry does not tear down or exit an unchanged gallery",
+                        refused && !failed.contains("1016 DF01=20") && cam.refuseLiveMode == 5
+                        && engine.session() == original && engine.listObjects(null).size() == 2);
             } finally { engine.close(); }
         }
     }
@@ -1394,11 +1524,54 @@ public final class SelfTest {
         return r;
     }
 
+    /** Two cards, visible days on both: the listing must finish one card before switching once to the other. */
+    static void dualCardListingCardAffinity() throws Exception {
+        System.out.println("== two card slots: listing stays on one card even when priority asks for both");
+        try (FakeFujiCamera cam = new FakeFujiCamera()) {
+            for (int i = 1; i <= 6; i++)
+                cam.objects.add(new FakeFujiCamera.Obj(String.format("A%d.JPG", i), 0x3801, new byte[64], 64));
+            for (int i = 1; i <= 6; i++)
+                cam.secondCard.add(new FakeFujiCamera.Obj(String.format("B%d.JPG", i), 0x3801, new byte[64], 64));
+            TransferEngine eng = engine(cam);
+            List<ObjectInfo> first = eng.listObjects(null);
+            check("two cards listed", first.size() == 12 && eng.session().fujiWifi().cardCount() == 2);
+            check("engine reports the card the camera selected", eng.activeCard() == 2);
+            java.util.List<Long> a = new java.util.ArrayList<>(), b = new java.util.ArrayList<>();
+            for (ObjectInfo o : first) ((o.handle & FujiWifi.SLOT_2_FLAG) != 0 ? b : a).add(o.handle);
+            final List<Long> mixed = new java.util.ArrayList<>();
+            for (int i = 0; i < Math.max(a.size(), b.size()); i++) {
+                if (i < b.size()) mixed.add(b.get(i));
+                if (i < a.size()) mixed.add(a.get(i));
+            }
+            cam.log.clear();
+            List<ObjectInfo> again = eng.listObjects(null, null, new TransferEngine.ListingListener() {
+                @Override public void onPartial(List<ObjectInfo> soFar, int done, int total) { }
+                @Override public List<Long> priority() { return mixed; }
+            });
+            int switches = 0;
+            synchronized (cam.log) {
+                for (String line : cam.log) if (line.startsWith("1016 D244=")) switches++;
+            }
+            check("cross-card priority does not switch card back and forth (switches=" + switches + ")",
+                    again.size() == 12 && switches == 2);
+            check("both cards read in full",
+                    again.stream().filter(o -> (o.handle & FujiWifi.SLOT_2_FLAG) == 0).count() == 6
+                            && again.stream().filter(o -> (o.handle & FujiWifi.SLOT_2_FLAG) != 0).count() == 6);
+            eng.close();
+        }
+    }
+
     static void listingPriority() throws Exception {
         System.out.println("== listing reads the handles the app asks for first (days on screen), then the rest");
         java.util.List<Long> order = new java.util.ArrayList<>(java.util.Arrays.asList(5L, 3L, 9L));
         ObjectLister.promote(order, 1, 1, java.util.Arrays.asList(9L));
         check("promote moves the wanted handle to the next slot", order.equals(java.util.Arrays.asList(5L, 9L, 3L)));
+        java.util.List<Long> two = new java.util.ArrayList<>(java.util.Arrays.asList(5L, 9L | FujiWifi.SLOT_2_FLAG,
+                3L, 7L | FujiWifi.SLOT_2_FLAG));
+        ObjectLister.promoteForCurrentCard(two, 0, 2, java.util.Arrays.asList(9L | FujiWifi.SLOT_2_FLAG, 3L,
+                7L | FujiWifi.SLOT_2_FLAG), true);
+        check("two-card promote keeps the current card's turn", two.equals(java.util.Arrays.asList(3L, 5L,
+                9L | FujiWifi.SLOT_2_FLAG, 7L | FujiWifi.SLOT_2_FLAG)));
         try (FakeFujiCamera cam = new FakeFujiCamera()) {
             for (int i = 1; i <= 30; i++) cam.objects.add(new FakeFujiCamera.Obj(String.format("DSCF%04d.JPG", i), 0x3801, new byte[40 + i], 40 + i));
             TransferEngine eng = engine(cam);

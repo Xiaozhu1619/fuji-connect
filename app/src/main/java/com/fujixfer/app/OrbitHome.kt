@@ -164,7 +164,7 @@ internal fun SkyButton(icon: Int, description: String, active: Boolean = false, 
 private val stages = listOf(R.drawable.sky_bt, R.drawable.sky_hotspot, R.drawable.sky_wifi, R.drawable.sky_album)
 
 @Composable
-private fun Lens(stage: ConnectingUi, morph: Float, linking: Boolean, finishing: Boolean, intro: Animatable<Float, AnimationVector1D>, reveal: Boolean, modifier: Modifier) {
+private fun Lens(stage: ConnectingUi, live: Boolean, morph: Float, linking: Boolean, finishing: Boolean, intro: Animatable<Float, AnimationVector1D>, reveal: Boolean, modifier: Modifier) {
     val c = MaterialTheme.colorScheme
     val lightTheme = !isSystemInDarkTheme()
     val markBase = if (lightTheme) Color(0xFF716D64) else Color(0xFFF2EFE8)
@@ -232,7 +232,8 @@ private fun Lens(stage: ConnectingUi, morph: Float, linking: Boolean, finishing:
         if (morph > 0f) {
             Column(Modifier.graphicsLayer { alpha = morph * morph; scaleX = morph; scaleY = morph },
                 horizontalAlignment = Alignment.CenterHorizontally) {
-                Crossfade(if (finishing) R.drawable.ic_check else if (stage.usb) R.drawable.ic_usb else stages[stage.step],
+                Crossfade(if (finishing) R.drawable.ic_check else if (stage.usb) R.drawable.ic_usb
+                    else if (live && stage.step == 3) R.drawable.ic_play else stages[stage.step],
                     animationSpec = tween(220), label = "symbol") { id ->
                     Icon(painterResource(id), null, Modifier.size(54.dp), tint = ink)
                 }
@@ -281,13 +282,14 @@ internal fun OrbitHome(
                 CameraModes(live, chooseMode)
                 Spacer(Modifier.height(if (compact) 6.dp else 14.dp))
             } else Spacer(Modifier.height(gap.coerceIn(4.dp, 160.dp)))
-            Lens(stage, morph, linking, finishing, intro, reveal, Modifier.size(side).graphicsLayer {
+            Lens(stage, live, morph, linking, finishing, intro, reveal, Modifier.size(side).graphicsLayer {
                 translationY = -side.toPx() * .13f * morph
                 scaleX = 1f - .18f * morph
                 scaleY = scaleX
             })
             if (linking) {
                 val title = when {
+                    stage.disconnecting -> stage.title
                     finishing -> stringResource(R.string.sky_ready)
                     !stage.usb && stage.step == 1 -> stringResource(R.string.sky_hotspot_start)
                     else -> stage.title
@@ -328,7 +330,7 @@ internal fun OrbitHome(
             Column(Modifier.widthIn(max = 400.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (linking) {
                     FujiButton(stringResource(R.string.cancel), onCancel, Modifier.fillMaxWidth(), ButtonKind.Outlined,
-                        enabled = !finishing, height = 48.dp, contentColor = c.onSurface)
+                        enabled = !finishing && !stage.disconnecting, height = 48.dp, contentColor = c.onSurface)
                 } else {
                     if (!connected) {
                         Row(Modifier.padding(bottom = 10.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {

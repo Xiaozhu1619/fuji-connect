@@ -157,12 +157,12 @@ private fun SettingsRowView(r: SettingRow, shape: RoundedCornerShape) {
 
 // ------------------------------------------------------------------ permissions (first start)
 
-/**
- * stringResource(R.string.perm_title): the nearby-devices permission (needed) and notifications (optional), each with
- * its own "Consenti". [near]/[notif] are the permissions' state now.
- */
 @Composable
-fun PermissionsScreen(near: Boolean, notif: Boolean, onNear: () -> Unit, onNotif: () -> Unit, onContinue: () -> Unit) {
+fun PermissionsScreen(
+    near: Boolean?, notif: Boolean?, location: Boolean, photos: Boolean, limited: Boolean,
+    onNear: () -> Unit, onLocation: () -> Unit, onPhotos: () -> Unit, onNotif: () -> Unit,
+    onContinue: () -> Unit, onSkip: () -> Unit,
+) {
     val c = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize()) {
         Column(
@@ -190,12 +190,22 @@ fun PermissionsScreen(near: Boolean, notif: Boolean, onNear: () -> Unit, onNotif
             }
             Column(Modifier.padding(top = 18.dp)) {
                 Box(Modifier.fillMaxWidth().height(1.dp).background(c.outlineVariant))
-                PermissionRow(
+                if (near != null) PermissionRow(
                     R.drawable.ic_bluetooth, stringResource(R.string.perm_near),
                     stringResource(R.string.perm_near_sub), near, onNear,
                 )
                 Box(Modifier.fillMaxWidth().height(1.dp).background(c.outlineVariant))
                 PermissionRow(
+                    R.drawable.ic_map, stringResource(R.string.perm_location),
+                    stringResource(R.string.perm_location_sub), location, onLocation,
+                )
+                Box(Modifier.fillMaxWidth().height(1.dp).background(c.outlineVariant))
+                PermissionRow(
+                    R.drawable.ic_photos, stringResource(R.string.perm_photos),
+                    stringResource(if (limited) R.string.perm_limited else R.string.perm_photos_sub), photos, onPhotos,
+                )
+                Box(Modifier.fillMaxWidth().height(1.dp).background(c.outlineVariant))
+                if (notif != null) PermissionRow(
                     R.drawable.ic_bell, stringResource(R.string.perm_notif), stringResource(R.string.perm_notif_sub),
                     notif, onNotif,
                 )
@@ -211,11 +221,11 @@ fun PermissionsScreen(near: Boolean, notif: Boolean, onNear: () -> Unit, onNotif
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             FujiButton(
-                stringResource(R.string.continue_), onContinue, Modifier.fillMaxWidth(),
+                stringResource(R.string.perm_continue), onContinue, Modifier.fillMaxWidth(),
                 kind = ButtonKind.Filled, height = 52.dp,
             )
             Box(Modifier.padding(top = 4.dp)) {
-                GlassTextButton(onClick = onContinue) { Text(stringResource(R.string.perm_skip), color = c.onSurfaceVariant) }
+                GlassTextButton(onClick = onSkip) { Text(stringResource(R.string.perm_skip), color = c.onSurfaceVariant) }
             }
         }
     }

@@ -20,6 +20,8 @@ object TransferState {
     @Volatile var errorDetail: String = ""
     @Volatile var connected: Boolean = false
     @Volatile var busy: Boolean = false
+    @Volatile var disconnecting = false
+    @Volatile internal var wifiHandoff: WifiHandoff? = null
     @Volatile var objects: List<ObjectInfo> = emptyList()
     // Main-thread handoff to the live service only. A confirmation must never be replayed after restart.
     var deletePhotos: ((List<ObjectInfo>) -> Unit)? = null

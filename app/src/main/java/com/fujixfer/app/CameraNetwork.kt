@@ -17,7 +17,34 @@ internal object CameraNetwork {
         // X-T6 switched its AP off after 33 s. Leave time for another scan.
         if (attempt == 1 && protected && bssid.isNotEmpty()) 20_000 else 60_000
 
+    // Only delay fast BLE handoffs. The camera may be reachable over TCP while its gallery is still starting.
+    fun remainingSettleMs(elapsedMs: Long): Long = (6000L - elapsedMs).coerceIn(0L, 3000L)
+
+    fun offerWifiSettings(sdk: Int, exact: Boolean, address: String) =
+        sdk >= 37 && exact && address.isNotBlank() && !address.equals("02:00:00:00:00:00", true)
+
     fun matches(ssid: String, bssid: String, currentName: String?, currentAddress: String?): Boolean =
         bssid.isNotBlank() && !bssid.equals("02:00:00:00:00:00", true) &&
             bssid.equals(currentAddress, true) && ssid == currentName?.removeSurrounding("\"")
+}
+
+/** WifiInfo and LinkProperties can arrive in either order, including on dual Wi-Fi phones. */
+internal class WifiCandidates<T> {
+    private val matched = mutableSetOf<T>()
+    private val addressed = mutableSetOf<T>()
+
+    fun identity(network: T, verified: Boolean): Boolean {
+        if (verified) matched.add(network) else matched.remove(network)
+        return verified && network in addressed
+    }
+
+    fun ip(network: T, valid: Boolean): Boolean {
+        if (valid) addressed.add(network) else addressed.remove(network)
+        return valid && network in matched
+    }
+
+    fun lost(network: T) {
+        matched.remove(network)
+        addressed.remove(network)
+    }
 }

@@ -113,6 +113,8 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
         }
     }
     private var activeTab by mutableStateOf(AppTab.Camera)
+    /** The footprint tab's screen while it is shown, so system back can leave a day/place detail first. */
+    private var mapScreen: MapScreen? = null
     private val lensIntro = androidx.compose.animation.core.Animatable(0f)
     private var showConnect by mutableStateOf(true)
     private var showConnecting by mutableStateOf(false)
@@ -220,6 +222,27 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
 
     /** The battery screen is shown; its two buttons run this afterwards. */
     private var batteryThen by mutableStateOf<(() -> Unit)?>(null)
+    private val permissions = PermissionPlan(Build.VERSION.SDK_INT)
+    private var permissionAction: String? = null
+    private var wifiHandoff by mutableStateOf<WifiHandoff?>(null)
+    private val cameraWifiSettings = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) { refreshCameraWifi() }
+
+    private fun refreshCameraWifi() {
+        TransferState.wifiHandoff?.refresh = true
+        permTick++
+    }
+
+    private fun openCameraWifi(intent: Intent) {
+        if (wifiHandoff == null || wifiHandoff !== TransferState.wifiHandoff) return
+        try {
+            cameraWifiSettings.launch(intent)
+        } catch (_: RuntimeException) {
+            android.widget.Toast.makeText(this, R.string.wifi_handoff_unsupported, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
     private var permsOpen by mutableStateOf(false)
     /** Bumped after Android's permission dialog, so the permissions screen reads the state again. */
     private var permTick by mutableStateOf(0)
@@ -425,6 +448,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("homeWhileLinked", homeWhileLinked)
         outState.putBoolean("liveChosen", liveChosen)
+        outState.putString("permissionAction", permissionAction)
         outState.putBoolean("liveAfterConnect", liveAfterConnect)
         outState.putString("homeTab", activeTab.name)
         if (doneOpen) outState.putLong("visibleBatch", doneUi.id)
@@ -437,6 +461,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
         enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         homeWhileLinked = savedInstanceState?.getBoolean("homeWhileLinked") == true
         liveChosen = savedInstanceState?.getBoolean("liveChosen") == true
+        permissionAction = savedInstanceState?.getString("permissionAction")
         liveAfterConnect = savedInstanceState?.getBoolean("liveAfterConnect") == true
         LegacyPairing.migrate(this)
         DebugLog.init(this)
@@ -459,9 +484,10 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
         appearance = Appearance.read(this)
         setContent { FujiTheme(appearance) { AppRoot() } }
         onBackPressedDispatcher.addCallback(this, backCallback)
-        // the first start explains the two permissions before Android asks; later the "Connetti" asks if needed
         val prefs = getSharedPreferences("fuji", MODE_PRIVATE)
-        if (!prefs.getBoolean("permsShown", false) && (!hasBlePermissions() || !hasNotifPermission())) permsOpen = true
+        if (!prefs.getBoolean("permsShownV2", false) && !TransferState.connected && !TransferState.busy) {
+            permsOpen = permissions.groups.any { pending(it).isNotEmpty() }
+        }
         val filter = IntentFilter(ACTION_USB_PERMISSION)
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(usbReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         else registerReceiver(usbReceiver, filter)
@@ -518,13 +544,24 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
         override fun handleOnBackPressed() = goBack()
     }
 
+    private fun cancelLiveWait(): Boolean {
+        if (!liveAfterConnect || !TransferState.connected) return false
+        liveAfterConnect = false
+        liveChosen = false
+        homeWhileLinked = false
+        onChanged()
+        return true
+    }
+
     private fun goBack() {
         LiveFeed.current?.let { it.stop(); return }
+        if (cancelLiveWait()) return
         val v = viewer
         if (v != null && v.showing) {
             v.requestClose() // the viewer closes into its grid cell
             return
         }
+        if (activeTab == AppTab.Map && mapScreen?.backToOverview() == true) return
         if (lowStorage != null) {
             lowStorage = null
             return
@@ -613,7 +650,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
             }
         }
         TransferState.add(this)
-        permTick++ // a permission or the battery limit may have changed in Android's settings
+        refreshCameraWifi() // Also recheck permissions on return from system settings.
         onChanged()
         DebugLog.add("应用进入前台")
     }
@@ -744,6 +781,16 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
             controller.isAppearanceLightStatusBars = !darkChrome
             controller.isAppearanceLightNavigationBars = !darkChrome
             onDispose { }
+        }
+        if (Build.VERSION.SDK_INT >= 37) wifiHandoff?.let { ap ->
+            val precise = remember(permTick) { granted(Manifest.permission.ACCESS_FINE_LOCATION) }
+            val enabled = remember(permTick) { getSystemService(android.location.LocationManager::class.java).isLocationEnabled }
+            WifiHandoffDialog(ap, precise && enabled, enableLocation = {
+                if (!precise) askPermissions(permissions.location)
+                else openCameraWifi(Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+            }, launch = ::openCameraWifi, cancel = {
+                if (TransferState.wifiHandoff === ap) sendAction(TransferService.ACTION_DISCONNECT)
+            })
         }
         if (live != null) {
             LiveScreen(live)
@@ -908,15 +955,20 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
             Layer(permsOpen) {
                 androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().paperSurface().blockTouches()) {
                     // read again after Android's answers and when coming back from its settings
-                    val (near, notif) = androidx.compose.runtime.remember(permTick) { hasBlePermissions() to hasNotifPermission() }
+                    val missing = remember(permTick) { permissions.groups.associateWith { pending(it) } }
                     PermissionsScreen(
-                        near = near, notif = notif,
-                        onNear = { askPermissions(nearPermissions(), "nearAsked") },
-                        onNotif = { askPermissions(notifPermissions(), "notifAsked") },
-                        onContinue = {
-                            permsOpen = false
-                            getSharedPreferences("fuji", MODE_PRIVATE).edit().putBoolean("permsShown", true).apply()
-                        },
+                        near = missing[permissions.nearby]?.isEmpty(),
+                        notif = missing[permissions.notifications]?.isEmpty(),
+                        location = missing[permissions.location].isNullOrEmpty(),
+                        photos = missing[permissions.photos].isNullOrEmpty(),
+                        limited = Build.VERSION.SDK_INT >= 34 && !granted(Manifest.permission.READ_MEDIA_IMAGES) &&
+                            granted(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED),
+                        onNear = { askPermissions(permissions.nearby) },
+                        onLocation = { askPermissions(permissions.location) },
+                        onPhotos = { askPermissions(permissions.photos) },
+                        onNotif = { askPermissions(permissions.notifications) },
+                        onContinue = { finishPermissionSetup(true) },
+                        onSkip = { finishPermissionSetup(false) },
                     )
                 }
             }
@@ -1073,6 +1125,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
 
     override fun onChanged() {
         val st = TransferState
+        wifiHandoff = st.wifiHandoff
         if (st.busy || st.connected || st.statusIsError) usbDiscovery.reset()
         if (wasConnected && !st.connected && st.connectionLabel == "USB") {
             viewer?.close()
@@ -1271,15 +1324,19 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
         val t = typicalTimes()
         val saved = if (usb) null else savedListing()
         connectingUi = ConnectingUi(
+            disconnecting = st.disconnecting,
             usb = usb,
             step = step,
             title = when {
+                st.disconnecting -> getString(R.string.st_disconnecting)
+                liveAfterConnect && st.connected && st.listing ->
+                    getString(R.string.live_wait_gallery, st.listDone, st.listTotal)
                 liveAfterConnect && st.connected -> getString(R.string.live_starting)
                 usb -> getString(R.string.cg_usb)
                 step == 0 -> getString(R.string.cg_search)
                 step == 1 -> getString(R.string.cg_wifi)
                 step == 2 -> st.status.ifBlank { getString(R.string.cg_join) }
-                else -> getString(R.string.st_listing)
+                else -> st.status.ifBlank { getString(R.string.st_listing) }
             },
             icon = when {
                 usb -> R.drawable.ic_usb
@@ -2374,19 +2431,17 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
     }
 
     private fun startBle(action: String) {
+        if (TransferState.busy || TransferState.connected) return
         if (!hasBlePermissions()) {
-            requestRuntimePermissions()
-            TransferState.statusIsError = true
-            TransferState.status = getString(R.string.need_ble_perm)
-            TransferState.errorDetail = TransferState.status
-            TransferState.publish()
+            permissionAction = action
+            askPermissions(permissions.connection)
             return
         }
         if (radiosReady(action)) startServiceForeground(action) { it }
     }
 
     private fun hasBlePermissions(): Boolean {
-        return nearPermissions().all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+        return pending(permissions.connection).isEmpty()
     }
 
     private fun confirmForget() {
@@ -2604,41 +2659,61 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
 
     // ------------------------------------------------------------------ permissions
 
-    private fun nearPermissions(): List<String> = when {
-        Build.VERSION.SDK_INT >= 33 -> listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.NEARBY_WIFI_DEVICES)
-        Build.VERSION.SDK_INT >= 31 -> listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.ACCESS_FINE_LOCATION)
-        else -> listOf(Manifest.permission.ACCESS_FINE_LOCATION)
+    private fun granted(name: String) = checkSelfPermission(name) == PackageManager.PERMISSION_GRANTED
+    private fun pending(group: List<String>) = permissions.pending(group, ::granted)
+
+    private val permissionPrefs get() = getSharedPreferences("fuji", MODE_PRIVATE)
+
+    private fun finishPermissionSetup(request: Boolean) {
+        val wanted = permissions.groups.map { pending(it) }.filter { group ->
+            group.any { !granted(it) && !permissionPrefs.getBoolean("asked.$it", false) }
+        }.flatten()
+        permsOpen = false
+        permissionPrefs.edit().putBoolean("permsShownV2", true).apply()
+        if (request && wanted.isNotEmpty()) launchPermissions(wanted)
     }
 
-    private fun notifPermissions(): List<String> =
-        if (Build.VERSION.SDK_INT >= 33) listOf(Manifest.permission.POST_NOTIFICATIONS) else emptyList()
+    private fun launchPermissions(wanted: List<String>) {
+        val prefs = permissionPrefs.edit()
+        wanted.forEach { prefs.putBoolean("asked.$it", true) }
+        prefs.apply()
+        runtimePermissions.launch(wanted.toTypedArray())
+    }
 
-    private fun hasNotifPermission(): Boolean =
-        notifPermissions().all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+    private val runtimePermissions = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
+    ) { permissionResult() }
 
-    /**
-     * Android's dialog for [perms]; when it no longer shows (refused twice, or "non chiedere più"), the app's page
-     * in Android's settings instead.
-     */
-    private fun askPermissions(perms: List<String>, askedPref: String) {
-        val missing = perms.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+    private val permissionSettings = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) { permissionResult() }
+
+    private fun askPermissions(group: List<String>) {
+        val wanted = pending(group)
+        val missing = wanted.filterNot(::granted)
         if (missing.isEmpty()) return
-        val prefs = getSharedPreferences("fuji", MODE_PRIVATE)
-        if (prefs.getBoolean(askedPref, false) && missing.none { shouldShowRequestPermissionRationale(it) }) {
+        if (missing.all { permissionPrefs.getBoolean("asked.$it", false) && !shouldShowRequestPermissionRationale(it) }) {
             try {
-                startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$packageName")))
+                permissionSettings.launch(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.parse("package:$packageName")))
             } catch (e: android.content.ActivityNotFoundException) {
                 DebugLog.add("无法打开应用设置")
+                permissionResult()
             }
-            return
-        }
-        prefs.edit().putBoolean(askedPref, true).apply()
-        requestPermissions(missing.toTypedArray(), 2)
+        } else launchPermissions(wanted)
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        permTick++
+    private fun permissionResult() {
+        refreshCameraWifi()
+        val action = permissionAction ?: return
+        permissionAction = null
+        if (TransferState.busy || TransferState.connected) return
+        if (hasBlePermissions()) startBle(action) else {
+            TransferState.statusIsError = true
+            TransferState.status = getString(R.string.need_ble_perm)
+            TransferState.errorDetail = TransferState.status
+            TransferState.publish()
+        }
     }
 
     @Composable
@@ -2664,11 +2739,16 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
             intro = lensIntro, reveal = !permsOpen,
             live = liveChosen, chooseMode = ::chooseMode,
             onReturn = {
-                if (liveChosen) LiveFeed.start?.invoke()
+                if (liveChosen && TransferState.listing && !TransferState.busy) {
+                    // A partial gallery is already visible while the serial worker is still listing.
+                    liveAfterConnect = true
+                    onChanged()
+                } else if (liveChosen) LiveFeed.start?.invoke()
                 else { homeWhileLinked = false; onChanged() }
             },
             onDisconnect = { confirmDisconnect() },
-            onCancel = {
+            onCancel = cancel@{
+                if (cancelLiveWait()) return@cancel
                 liveAfterConnect = false
                 if (usbDiscovery.pending() && !usbDiscovery.starting()) {
                     usbSearch?.cancel()
@@ -2703,6 +2783,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
             }
         }
         DisposableEffect(screen) {
+            mapScreen = screen
             val listener = object : TransferState.Listener {
                 override fun onChanged() {
                     val current = TransferState.objects
@@ -2713,7 +2794,10 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
                 }
             }
             TransferState.add(listener)
-            onDispose { TransferState.remove(listener) }
+            onDispose {
+                if (mapScreen === screen) mapScreen = null
+                TransferState.remove(listener)
+            }
         }
         screen.Page()
         LaunchedEffect(screen) {
@@ -2802,6 +2886,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
     // ------------------------------------------------------------------ actions
 
     private fun startWifi() {
+        if (TransferState.busy || TransferState.connected) return
         if (!wifiReady(TransferService.ACTION_CONNECT_WIFI)) return
         val name = ssidText.trim()
         getSharedPreferences("fuji", MODE_PRIVATE).edit().putString("ssid", name).apply()
@@ -2916,22 +3001,6 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
     private fun startServiceForeground(action: String, extras: (Intent) -> Intent) {
         val i = extras(Intent(this, TransferService::class.java).setAction(action))
         startForegroundService(i)
-    }
-
-    private fun requestRuntimePermissions() {
-        val wanted = ArrayList<String>()
-        if (Build.VERSION.SDK_INT >= 33) {
-            wanted.add(Manifest.permission.POST_NOTIFICATIONS)
-            wanted.add(Manifest.permission.NEARBY_WIFI_DEVICES)
-        } else {
-            wanted.add(Manifest.permission.ACCESS_FINE_LOCATION)
-        }
-        if (Build.VERSION.SDK_INT >= 31) {
-            wanted.add(Manifest.permission.BLUETOOTH_SCAN)
-            wanted.add(Manifest.permission.BLUETOOTH_CONNECT)
-        }
-        val missing = wanted.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-        if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 1)
     }
 }
 

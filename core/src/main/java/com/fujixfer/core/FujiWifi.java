@@ -137,10 +137,11 @@ public final class FujiWifi {
     private int activeCard = 1;
     private int sizeMode;
     private boolean partialRead;
+    private boolean galleryResetConfirmed;
     private final int[] cardObjects = new int[3];
     private final List<Long>[] cardHandles = new List[3];
     private final List<DateGroup>[] cardDays = new List[3];
-    private FujiLiveView liveView;
+    private volatile FujiLiveView liveView;
 
     private FujiWifi(FujiTcpLink link, PtpSession s, Options o, Progress p) {
         this.link = link;
@@ -173,7 +174,7 @@ public final class FujiWifi {
                 numObjects = (int) prop(DPC_OBJECT_COUNT);
             } else {
                 p.trace("旧会话没有初始状态，关闭后重新建立一次");
-                s.closeSession();
+                if (!s.closeSession()) throw new IOException("相机未确认关闭旧会话");
                 sleep(200);
                 if (s.beginSession()) throw new IOException("相机未释放旧会话，请断开相机无线连接后重试");
                 events = pollEvents();
@@ -333,7 +334,10 @@ public final class FujiWifi {
     }
 
     void partialReadCompleted() {
-        if (xapp && cardCount == 2) partialRead = true;
+        if (xapp) {
+            partialRead = true;
+            galleryResetConfirmed = false;
+        }
     }
 
     public void selectCard(int card) throws IOException {
@@ -591,6 +595,7 @@ public final class FujiWifi {
      * mode, 0xD227 = 1 otherwise (Fuji sets these before GetObjectInfo/GetPartialObject and resets after).
      */
     public void beginRealSizes() throws IOException {
+        galleryResetConfirmed = false;
         sizeMode = 2;
         if (xapp) {
             quiet(() -> s.setProp16(DPC_COMPRESS_SMALL, 2));
@@ -625,6 +630,7 @@ public final class FujiWifi {
      * unlike the gallery set-up: a refusal means there are no small copies, and the caller falls back.
      */
     public void beginSmallCopies() throws IOException {
+        galleryResetConfirmed = false;
         sizeMode = 1;
         s.setProp16(DPC_COMPRESS_RATE, 1);
         s.setProp16(DPC_COMPRESS_SMALL, 1);
@@ -633,8 +639,28 @@ public final class FujiWifi {
     /** Back to the gallery state the set-up leaves (XApp: 0xD226 = 0; classic: 0xD227 = 0). */
     void resetSizeMode() throws IOException {
         sizeMode = 0;
-        if (xapp) quiet(() -> s.setProp16(DPC_COMPRESS_SMALL, 0));
+        if (xapp) {
+            galleryResetConfirmed = false;
+            quiet(() -> {
+                s.setProp16(DPC_COMPRESS_SMALL, 0);
+                galleryResetConfirmed = true;
+            });
+        }
         else quiet(() -> s.setProp16(DPC_CORRECT_FILE_SIZE, 0));
+    }
+
+    /** GetPartialObject may have just released an original. Confirm the active slot before DF00. */
+    void prepareLiveView() throws IOException {
+        if (!galleryResetConfirmed || sizeMode != 0) s.setProp16(DPC_COMPRESS_SMALL, 0);
+        sizeMode = 0;
+        galleryResetConfirmed = false;
+        if (partialRead) {
+            p.trace("分段读取结束，确认相册状态后进入图传");
+            if (cardCount == 2 && s.getPropInt(DPC_CARD_SLOT) != activeCard)
+                throw new IOException("图传前相机卡槽发生变化");
+            pollEvents();
+            partialRead = false;
+        }
     }
 
     /** Called only on the serial PTP worker, after gallery reads have finished. */
@@ -642,6 +668,7 @@ public final class FujiWifi {
         if (!xapp) throw new IOException("实时图传需要通过蓝牙建立的 Wi-Fi 连接");
         if (liveView == null || liveView.isClosed())
             liveView = new FujiLiveView(s, link, o.eventPort, o.liveViewPort);
+        liveView.prepare();
         return liveView;
     }
 
