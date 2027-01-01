@@ -11,6 +11,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.heightIn
@@ -554,7 +561,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
     }
 
     private fun goBack() {
-        LiveFeed.current?.let { it.stop(); return }
+        LiveFeed.current?.let { it.exit(); return }
         if (cancelLiveWait()) return
         val v = viewer
         if (v != null && v.showing) {
@@ -772,7 +779,6 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
      */
     @Composable
     private fun AppRoot() {
-        val c = androidx.compose.material3.MaterialTheme.colorScheme
         // The full-screen viewer and dim display keep a black backdrop in both themes.
         val live = LiveFeed.current
         val darkChrome = live != null || androidx.compose.foundation.isSystemInDarkTheme() || viewerHost != null || dimmed
@@ -792,10 +798,23 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
                 if (TransferState.wifiHandoff === ap) sendAction(TransferService.ACTION_DISCONNECT)
             })
         }
-        if (live != null) {
-            LiveScreen(live)
-            return
+        AnimatedContent(
+            targetState = live,
+            modifier = Modifier.fillMaxSize(),
+            transitionSpec = {
+                val direction = if (targetState == null) -1 else 1
+                (fadeIn(tween(230)) + slideInHorizontally(tween(280, easing = OpticalEnter)) { direction * it / 8 }) togetherWith
+                    (fadeOut(tween(200)) + slideOutHorizontally(tween(230, easing = OpticalExit)) { -direction * it / 6 })
+            },
+            label = "liveTransition",
+        ) { feed ->
+            if (feed != null) LiveScreen(feed) else MainScreens()
         }
+    }
+
+    @Composable
+    private fun MainScreens() {
+        val c = androidx.compose.material3.MaterialTheme.colorScheme
         androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().paperSurface()) {
             androidx.compose.animation.AnimatedVisibility(
                 visible = showConnect || showConnecting || finishingLink,
@@ -814,7 +833,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
                             appearance, onAppearance = { appearance = it },
                             onPair = {
                                 openTab(AppTab.Camera)
-                                if (!TransferState.connected && !TransferState.busy) startBle(TransferService.ACTION_PAIR_BLE)
+                                if (!TransferState.connected && !TransferState.busy) startPairing()
                             },
                         )
                     }
@@ -827,7 +846,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
                     onBack = { dismissedError = TransferState.status; onChanged() },
                     onCopy = { copyLog(DebugLog.text().lines().filter { it.isNotBlank() }.takeLast(300).joinToString("\n")) },
                     onRetry = { dismissedError = TransferState.status; connectClicked() },
-                    onRepair = { dismissedError = TransferState.status; startBle(TransferService.ACTION_PAIR_BLE) },
+                    onRepair = { dismissedError = TransferState.status; startPairing() },
                     onLog = { showLog() },
                 )
             }
@@ -1085,6 +1104,13 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
         if (useWifi && askBatteryExemption { connectClicked() }) return
         liveAfterConnect = liveChosen && useWifi && !inCache
         if (useWifi) startBle(TransferService.ACTION_CONNECT_BLE) else connectUsbClicked()
+    }
+
+    /** Pair (again) a camera: keep a chosen 图传 request, so pairing ends in the live view and not the gallery. */
+    private fun startPairing() {
+        if (TransferState.busy || TransferState.connected) return
+        liveAfterConnect = liveChosen && useWifi && !inCache
+        startBle(TransferService.ACTION_PAIR_BLE)
     }
 
     /**
@@ -2726,7 +2752,7 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
                 onWifi = { selectTransport(true) },
                 onUsb = { selectTransport(false) },
                 onConnect = { connectClicked() },
-                onRepair = { startBle(TransferService.ACTION_PAIR_BLE) },
+                onRepair = { startPairing() },
                 onForget = { confirmForget() },
                 onManualToggle = { manualOpen = !manualOpen; connectUi = connectUi.copy(manualOpen = manualOpen) },
                 onManualConnect = { startWifi() },
@@ -2778,9 +2804,13 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
         val online = remember { TransferState.connected }
         var album by remember { mutableStateOf<List<ObjectInfo>>(emptyList(), androidx.compose.runtime.referentialEqualityPolicy()) }
         val screen = remember {
-            MapScreen(this, { downloadUi.thumbVersion }) { photo, items ->
-                if (activeTab == AppTab.Map && online == TransferState.connected) openViewer(photo, items)
-            }
+            MapScreen(
+                this, { downloadUi.thumbVersion },
+                onPhoto = { photo, items ->
+                    if (activeTab == AppTab.Map && online == TransferState.connected) openViewer(photo, items)
+                },
+                onDownload = { items -> mapDownload(items) },
+            )
         }
         DisposableEffect(screen) {
             mapScreen = screen
@@ -2992,6 +3022,40 @@ class MainActivity : ComponentActivity(), TransferState.Listener {
         if (checkSpace(chosen)) return
         downloadsHidden = false
         startServiceForeground(TransferService.ACTION_DOWNLOAD) { it.putExtra(TransferService.EXTRA_HANDLES, handles.toLongArray()) }
+    }
+
+    /**
+     * Download asked from the footprint detail page: straight away when the camera is connected, otherwise the
+     * files wait in the same queue as the saved gallery's ("Add to download queue") and the camera is connected
+     * for them. True when the action was taken: download started, files queued, or the low-storage dialog opened.
+     */
+    private fun mapDownload(items: List<ObjectInfo>): Boolean {
+        if (items.isEmpty() || !claimDownloadClick()) return false
+        val st = TransferState
+        if (!st.connected) {
+            val keys = items.map { key(it) }
+            resumeKeys = keys
+            if (st.busy) resumeStep = 1 else {
+                resumeStep = 0
+                resumePosted = false
+            }
+            DebugLog.add("足迹页面：连接相机后下载 ${keys.size} 个文件")
+            android.widget.Toast.makeText(
+                this, resources.getQuantityString(R.plurals.queued_for_camera, keys.size, keys.size),
+                android.widget.Toast.LENGTH_LONG,
+            ).show()
+            onChanged()
+            return true
+        }
+        val handles = items.map { it.handle }.toSet()
+        val chosen = st.objects.filter { it.handle in handles }
+        if (chosen.isEmpty()) return false
+        if (checkSpace(chosen)) return true
+        downloadsHidden = false
+        startServiceForeground(TransferService.ACTION_DOWNLOAD) {
+            it.putExtra(TransferService.EXTRA_HANDLES, chosen.map { photo -> photo.handle }.toLongArray())
+        }
+        return true
     }
 
     private fun sendAction(action: String) {

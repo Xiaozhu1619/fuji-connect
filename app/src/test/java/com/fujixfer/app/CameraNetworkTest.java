@@ -6,6 +6,13 @@ public final class CameraNetworkTest {
         assert policy.remainingSettleMs(3800) == 2200;
         assert policy.remainingSettleMs(6000) == 0;
         assert policy.remainingSettleMs(15000) == 0;
+        // Android 12 / ELS-AN00: four ASSOCIATING events in ~3.9 s, no ASSOCIATED, then onUnavailable.
+        assert policy.retryAssociation(1, 4, false);
+        assert policy.retryAssociation(2, 4, false);
+        assert !policy.retryAssociation(3, 4, false);
+        assert !policy.retryAssociation(1, 0, false); // dismissed dialog
+        assert !policy.retryAssociation(1, 1, false);
+        assert !policy.retryAssociation(1, 4, true);
         String ap = "AA:BB:CC:DD:EE:FF";
         String name = "FUJIFILM-X-T6";
         assert !policy.offerWifiSettings(36, true, ap);

@@ -209,8 +209,10 @@ class TransferService : Service() {
         Previews.init(this)
         Thumbs.fetcher = { scheduleThumbs() }
         TransferState.deletePhotos = ::requestDelete
-        LiveFeed.start = ::startLive
+        LiveFeed.start = startLiveAction
     }
+
+    private val startLiveAction: () -> Unit = ::startLive
 
     // Set on the main thread before enqueuing live view so background batches yield at a file boundary.
     @Volatile private var livePending = false
@@ -271,10 +273,12 @@ class TransferService : Service() {
                 }
                 android.os.Handler(mainLooper).post {
                     feed.finished = true
-                    feed.image.value = null
                     if (feed.stopping || !st.connected || engine !== eng) {
                         if (LiveFeed.current === feed) LiveFeed.current = null
-                    } else feed.status.value = error
+                    } else {
+                        feed.image.value = null
+                        feed.status.value = error
+                    }
                 }
             }
         }
@@ -382,11 +386,13 @@ class TransferService : Service() {
         }
     }
 
-    /**
-     * Android's own Wi-Fi events, into the log file: whether the phone leaves and rejoins the camera's access
-     * point at the 18 s drop (association, supplicant states) or only redoes the IP set-up. Deprecated broadcasts,
-     * still sent on recent Android though some details may be hidden; the log shows what arrives.
-     */
+    // One request only. The broadcast receiver runs on main, onUnavailable on a connectivity thread.
+    private class AssociationProgress {
+        @Volatile var attempts = 0
+        @Volatile var linked = false
+    }
+
+    @Volatile private var association: AssociationProgress? = null
     private val wifiLog = object : android.content.BroadcastReceiver() {
         @Suppress("DEPRECATION")
         override fun onReceive(c: Context, i: Intent) {
@@ -397,6 +403,14 @@ class TransferService : Service() {
                 }
                 WifiManager.SUPPLICANT_STATE_CHANGED_ACTION -> {
                     val st = i.getParcelableExtra<android.net.wifi.SupplicantState>(WifiManager.EXTRA_NEW_STATE)
+                    association?.let { progress ->
+                        when (st) {
+                            android.net.wifi.SupplicantState.ASSOCIATING -> progress.attempts++
+                            android.net.wifi.SupplicantState.ASSOCIATED,
+                            android.net.wifi.SupplicantState.COMPLETED -> progress.linked = progress.attempts > 0
+                            else -> Unit
+                        }
+                    }
                     val err = i.getIntExtra(WifiManager.EXTRA_SUPPLICANT_ERROR, -1)
                     "supplicant $st" + (if (err >= 0) "，错误 $err" else "")
                 }
@@ -427,9 +441,11 @@ class TransferService : Service() {
         }
         Thumbs.fetcher = null
         TransferState.deletePhotos = null
-        LiveFeed.start = null
-        LiveFeed.current?.stop()
-        LiveFeed.current = null
+        if (LiveFeed.start === startLiveAction) {
+            LiveFeed.start = null
+            LiveFeed.current?.stop()
+            LiveFeed.current = null
+        }
         io.execute {
             deadlines.shutdown()
             metaStore.close()
@@ -526,7 +542,9 @@ class TransferService : Service() {
                         // newest first: show the grid, usable, while the rest of the card is still being read
                         TransferState.objects = soFar.sortedWith(newestFirst)
                         TransferState.sizesKnown = eng.listedWithRealSizes()
-                        TransferState.listing = done < total
+                        // Even the last partial callback precedes gallery finalisation. A cached
+                        // list may arrive in one callback and immediately trigger direct live view.
+                        TransferState.listing = true
                         TransferState.listDone = done
                         TransferState.listTotal = total
                         synchronized(this@TransferService) {
@@ -552,7 +570,6 @@ class TransferService : Service() {
                 }).sortedWith(newestFirst)
             } finally {
                 listing = false
-                TransferState.listing = false
                 TransferState.dayGroups = emptyList()
                 TransferState.unreadByDay = null
             }
@@ -593,6 +610,7 @@ class TransferService : Service() {
         } finally {
             synchronized(this) {
                 if (!cancelRequested) {
+                    TransferState.listing = false
                     TransferState.busy = false
                     if (label == "Wi-Fi" && (wifiNetwork == null || cameraWifiOff))
                         galleryNetworkLost(getString(R.string.ex_wifi_lost))
@@ -916,7 +934,7 @@ class TransferService : Service() {
             val c = FujiBle.launchWifi(link, red, 25_000, bleLog)
             cameraWifiOff = false
             if (attempt == 1) phase("相机已开启 Wi-Fi")
-            waitForCameraHotspot()
+            waitForCameraHotspot(refreshScan = c.passphrase.isEmpty() || attempt > 1)
             if (cancelRequested) throw TransferEngine.CancelledException()
             TransferState.connectStep = 2
             setStatus(getString(if (attempt == 1) R.string.st_joining else R.string.st_wifi_retry, c.ssid))
@@ -944,9 +962,16 @@ class TransferService : Service() {
      * before the camera's wireless service is ready. Cancels the old network request, waits, then lets the
      * caller request the network fresh.
      */
-    private fun waitForCameraHotspot() {
+    private fun waitForCameraHotspot(refreshScan: Boolean) {
         unregisterNetwork()
         hotspotAt = android.os.SystemClock.elapsedRealtime()
+        // On a repeat join Android may reuse a scan from the previous AP lifetime.
+        // Refresh during the normal settle window. No scan results or new permissions are needed.
+        if (refreshScan && checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+            @Suppress("DEPRECATION")
+            val started = runCatching { applicationContext.getSystemService(WifiManager::class.java)?.startScan() }.getOrNull()
+            DebugLog.detail("相机热点已开启，系统接受 Wi-Fi 扫描请求=${started == true}")
+        }
         DebugLog.add("等待相机热点稳定后再加入（${WIFI_JOIN_SETTLE_MS} ms）")
         try {
             Thread.sleep(WIFI_JOIN_SETTLE_MS)
@@ -1011,12 +1036,12 @@ class TransferService : Service() {
         // Some phones already joined the AP via system settings. Only reuse a network
         // whose own WifiInfo exposes both identifiers. Redacted details cannot match.
         @Suppress("DEPRECATION")
-        val existing = if (address.isEmpty()) null else cm.allNetworks.firstOrNull { network ->
+        val existing = if (address.isEmpty() || attempt > 1) null else cm.allNetworks.firstOrNull { network ->
             if (network == releasedNetwork) return@firstOrNull false
             val nc = cm.getNetworkCapabilities(network) ?: return@firstOrNull false
             val info = nc.transportInfo as? android.net.wifi.WifiInfo ?: return@firstOrNull false
             nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && !nc.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
-                CameraNetwork.matches(ssid, address, info.ssid, info.bssid)
+                CameraNetwork.matches(ssid, address, info.ssid, info.bssid) && cameraIpv4(cm.getLinkProperties(network))
         }
         // BLE already supplies a complete SSID. A pattern forces fresh approval even for a known AP.
         DebugLog.detail("相机设备网络请求：匹配方式=$pattern，指定热点=${bssid.isNotEmpty()}，WPA2=${passphrase.isNotEmpty()}")
@@ -1032,6 +1057,7 @@ class TransferService : Service() {
             .setNetworkSpecifier(specifier)
             .build()
         val requestAt = android.os.SystemClock.elapsedRealtime()
+        val progress = AssociationProgress()
         val cb = object : ConnectivityManager.NetworkCallback() {
             private var candidate: Network? = null
             private var lost = false
@@ -1134,11 +1160,16 @@ class TransferService : Service() {
             override fun onUnavailable() {
                 if (netCallback !== this || ready.isDone) return
                 val elapsed = android.os.SystemClock.elapsedRealtime() - requestAt
-                DebugLog.add("系统未提供相机网络 (onUnavailable)，等待 $elapsed ms")
+                DebugLog.add("系统未提供相机网络 (onUnavailable)，等待 $elapsed ms，关联 ${progress.attempts} 次")
                 val failure = if (elapsed + 500 >= timeout) {
                     // Preserve the exact-SSID fallback for protected APs with a stale BSSID.
                     val msg = getString(R.string.ex_wifi_timeout)
                     if (secure && attempt == 1 && bssid.isNotEmpty()) IOException(msg) else WifiRequestEnded(msg)
+                } else if (pattern == PatternMatcher.PATTERN_LITERAL &&
+                    CameraNetwork.retryAssociation(attempt, progress.attempts, progress.linked)) {
+                    // launchAndJoin will release this request, re-check the BLE hotspot and scan
+                    // again. An explicit USER_REJECT below still takes precedence.
+                    IOException(getString(R.string.ex_wifi_lost))
                 } else WifiRequestEnded(getString(R.string.ex_net_refused))
                 ready.completeExceptionally(failure)
             }
@@ -1163,6 +1194,7 @@ class TransferService : Service() {
                     .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(), cb)
                 ready.get(6, TimeUnit.SECONDS)
             } else {
+                association = progress
                 cm.requestNetwork(request, cb, timeout)
                 ready.get(timeout + 5000L, TimeUnit.MILLISECONDS)
             }
@@ -1182,11 +1214,15 @@ class TransferService : Service() {
                 }
             }
             if (e.cause is WifiRequestEnded) throw e.cause as WifiRequestEnded
-            if (e is java.util.concurrent.TimeoutException) throw WifiRequestEnded(getString(R.string.ex_wifi_timeout))
+            if (e is java.util.concurrent.TimeoutException) {
+                if (existing != null) throw IOException(getString(R.string.ex_wifi_lost))
+                throw WifiRequestEnded(getString(R.string.ex_wifi_timeout))
+            }
             if (e is IOException) throw e
             if (e is SecurityException) throw IOException(getString(R.string.ex_nearby), e)
             throw IOException(e.cause?.message ?: getString(R.string.ex_wifi_timeout), e)
         } finally {
+            if (association === progress) association = null
             stopWatching?.invoke()
             joining = null
         }
@@ -1407,7 +1443,7 @@ class TransferService : Service() {
             // launchWifi reads the real AP state first and asks the camera to turn it on only if needed.
             val c = FujiBle.launchWifi(link, blePairing?.red ?: false, 25_000, bleQuietLog)
             cameraWifiOff = false
-            waitForCameraHotspot()
+            waitForCameraHotspot(refreshScan = true)
             joinCameraWifi(c.ssid, PatternMatcher.PATTERN_LITERAL, c.passphrase, c.bssid, wifiRejoins)
             return wifiNetwork ?: throw IOException(getString(R.string.ex_wifi_lost))
         } catch (e: WifiRequestEnded) {

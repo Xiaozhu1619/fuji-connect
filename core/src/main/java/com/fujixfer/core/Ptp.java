@@ -21,6 +21,9 @@ public final class Ptp {
     public static final int OC_GET_OBJECT = 0x1009;
     public static final int OC_GET_THUMB = 0x100A;
     public static final int OC_DELETE_OBJECT = 0x100B;
+    /** Shutter release; Fuji takes two params {0, 0} (libfuji fuji_capture). */
+    public static final int OC_INITIATE_CAPTURE = 0x100E;
+    public static final int OC_GET_DEVICE_PROP_DESC = 0x1014;
     public static final int OC_GET_DEVICE_PROP_VALUE = 0x1015;
     public static final int OC_SET_DEVICE_PROP_VALUE = 0x1016;
     public static final int OC_TERMINATE_OPEN_CAPTURE = 0x1018;
@@ -29,7 +32,20 @@ public final class Ptp {
     public static final int OC_GET_OBJECT_PROP_VALUE = 0x9803;
 
     // Fuji specific (see libgphoto2 ptp.h)
+    /** GetDevicePropDescAll: every remote property with its allowed values (libfuji fujiptp.h). */
     public static final int OC_FUJI_GET_DEVICE_INFO = 0x902B;
+    /** Remote shooting, available once live view is open (XApp remote camera, libfuji). */
+    public static final int OC_FUJI_START_MOVIE = 0x9020;
+    public static final int OC_FUJI_STOP_MOVIE = 0x9021;
+    public static final int OC_FUJI_GET_POSTVIEW = 0x9022;
+    /** Half shutter press: acquire focus (one param, AF area; 0 = centre). */
+    public static final int OC_FUJI_LOCK_S1 = 0x9026;
+    public static final int OC_FUJI_UNLOCK_S1 = 0x9027;
+    /** One step on the camera dial: param 1 = up, 0 = down. */
+    public static final int OC_FUJI_STEP_SHUTTER = 0x902C;
+    public static final int OC_FUJI_STEP_APERTURE = 0x902D;
+    public static final int OC_FUJI_STEP_BIAS = 0x902E;
+    public static final int OC_FUJI_CANCEL_CAPTURE = 0x9030;
     /** XApp gallery set-up calls (see FujiWifi): import folders, import dates, extension object info. */
     public static final int OC_FUJI_GET_IMPORT_FOLDERS = 0x9050;
     public static final int OC_FUJI_GET_IMPORT_DATES = 0x9053;

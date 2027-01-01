@@ -20,6 +20,11 @@ internal object CameraNetwork {
     // Only delay fast BLE handoffs. The camera may be reachable over TCP while its gallery is still starting.
     fun remainingSettleMs(elapsedMs: Long): Long = (6000L - elapsedMs).coerceIn(0L, 3000L)
 
+    // Older Android releases report both a dismissed prompt and failed association as
+    // onUnavailable. Repeated association with no link is positive evidence of the latter.
+    fun retryAssociation(attempt: Int, associations: Int, linked: Boolean) =
+        attempt in 1..2 && associations >= 2 && !linked
+
     fun offerWifiSettings(sdk: Int, exact: Boolean, address: String) =
         sdk >= 37 && exact && address.isNotBlank() && !address.equals("02:00:00:00:00:00", true)
 

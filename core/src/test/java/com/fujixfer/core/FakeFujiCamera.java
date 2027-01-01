@@ -141,6 +141,51 @@ final class FakeFujiCamera implements Closeable {
     volatile boolean omitRemoteReply;
     volatile int refuseLiveMode;
 
+    // ---- remote shooting while live view is open: properties, descriptors, shutter, postview
+    /** Property code -> current value; type 3/4 = 16-bit data, 6 = 32-bit data. */
+    final java.util.Map<Integer, Long> remoteProps = new java.util.concurrent.ConcurrentHashMap<>();
+    final java.util.Map<Integer, Integer> remoteTypes = new java.util.concurrent.ConcurrentHashMap<>();
+    /** Allowed values per property: sent by 0x902B and walked by the Step* calls. */
+    final java.util.Map<Integer, long[]> remoteValues = new java.util.concurrent.ConcurrentHashMap<>();
+    /** Properties described as a kind-1 range: {start, stop, step}, sent by 0x902B instead of a list. */
+    final java.util.Map<Integer, long[]> remoteRanges = new java.util.concurrent.ConcurrentHashMap<>();
+    /** False = 0x902B answers OperationNotSupported (no descriptors, defaults only). */
+    volatile boolean remoteInfoSupported = true;
+    /** False = 0xD212 answers OperationNotSupported (values fall back to GetDevicePropValue). */
+    volatile boolean stateSupported = true;
+    volatile long[] lensStops;
+    volatile boolean reportLensStops = true;
+    volatile long movieTid = -1;
+    volatile int movieRc = Ptp.RC_OK;
+    /** 0xD209 S1 lock status: set by LockS1Lock, cleared by UnlockS1Lock. */
+    volatile int s1Status = 0;
+    volatile int remoteSetRc = Ptp.RC_OK;
+    volatile int captureRc = Ptp.RC_OK;
+    final AtomicInteger captureCalls = new AtomicInteger();
+    final AtomicInteger postviewCalls = new AtomicInteger();
+    final AtomicInteger stepCalls = new AtomicInteger();
+    volatile byte[] postview;
+    /** Keep streaming [livePacket] until the client closes, instead of one frame then EOF. */
+    volatile boolean liveRepeat = false;
+    volatile Socket eventClient;
+    /** Remote calls in order, e.g. "100E 0,0", "1016 500D=80 len=4". */
+    final List<String> remoteLog = java.util.Collections.synchronizedList(new ArrayList<>());
+
+    void remote(int code, int type, long value, long... values) {
+        remoteTypes.put(code, type);
+        remoteProps.put(code, value);
+        remoteRanges.remove(code);
+        if (values.length > 0) remoteValues.put(code, values);
+    }
+
+    /** Describes a property as an inclusive arithmetic range (kind 1: start, stop, step). */
+    void remoteRange(int code, int type, long value, long start, long stop, long step) {
+        remoteTypes.put(code, type);
+        remoteProps.put(code, value);
+        remoteValues.remove(code);
+        remoteRanges.put(code, new long[]{start, stop, step});
+    }
+
     private final ServerSocket server;
     private volatile boolean closed;
 
@@ -228,9 +273,21 @@ final class FakeFujiCamera implements Closeable {
                                 c.close();
                                 continue;
                             }
-                            c.getOutputStream().write(livePacket);
-                            c.getOutputStream().flush();
-                            c.close();
+                            if (liveRepeat) {
+                                try {
+                                    while (!c.isClosed()) {
+                                        c.getOutputStream().write(livePacket);
+                                        c.getOutputStream().flush();
+                                        Thread.sleep(30);
+                                    }
+                                } catch (IOException | InterruptedException ignored) { /* client left */ }
+                            } else {
+                                c.getOutputStream().write(livePacket);
+                                c.getOutputStream().flush();
+                                c.close();
+                            }
+                        } else if (ss == eventServer) {
+                            eventClient = c;
                         }
                     }
                 } catch (IOException ignored) {
@@ -356,7 +413,8 @@ final class FakeFujiCamera implements Closeable {
                         int code = (int) p[0];
                         log.add(String.format("1015 %04X", code));
                         byte[] v;
-                        if (code == FujiWifi.DPC_EVENTS) {
+                        // Gallery events and live shooting state share 0xD212.
+                        if (code == FujiWifi.DPC_EVENTS && clientState != 22) {
                             if (retainedSession) {
                                 sendData(out, tid, op, new byte[2]);
                                 respond(out, tid, Ptp.RC_OK);
@@ -371,6 +429,35 @@ final class FakeFujiCamera implements Closeable {
                             Ptp.putU16(v, 8, FujiWifi.DPC_OBJECT_COUNT);
                             Ptp.putU32(v, 10, activeObjects().size());
                         } else {
+                            if (code == FujiRemote.STATE_TABLE) {
+                                if (!stateSupported) {
+                                    respond(out, tid, Ptp.RC_OPERATION_NOT_SUPPORTED);
+                                    continue;
+                                }
+                                sendData(out, tid, op, statePayload());
+                                respond(out, tid, Ptp.RC_OK);
+                                continue;
+                            }
+                            if (code == FujiRemote.LENS_F_NUMBERS && lensStops != null && reportLensStops) {
+                                byte[] list = new byte[4 + 2 * lensStops.length];
+                                Ptp.putU32(list, 0, lensStops.length);
+                                for (int j = 0; j < lensStops.length; j++) Ptp.putU16(list, 4 + 2 * j, (int) lensStops[j]);
+                                sendData(out, tid, op, list);
+                                respond(out, tid, Ptp.RC_OK);
+                                continue;
+                            }
+                            if (remoteProps.containsKey(code)) {
+                                int w = FujiRemote.widthOf(remoteTypes.getOrDefault(code, 0));
+                                if (w == 0) w = 4;
+                                byte[] rv = new byte[w];
+                                long rvRaw = remoteProps.get(code);
+                                if (w == 1) rv[0] = (byte) rvRaw;
+                                else if (w == 2) Ptp.putU16(rv, 0, (int) rvRaw);
+                                else Ptp.putU32(rv, 0, rvRaw);
+                                sendData(out, tid, op, rv);
+                                respond(out, tid, Ptp.RC_OK);
+                                continue;
+                            }
                             if (code == FujiWifi.DPC_IMPORT_OBJECT_HANDLES && (singleCardIds != null || !secondCard.isEmpty())) {
                                 long[] ids = new long[activeObjects().size()];
                                 for (int i = 0; i < ids.length; i++) ids[i] = handleOf(i, connIdx);
@@ -413,6 +500,19 @@ final class FakeFujiCamera implements Closeable {
                         long val = dv.length == 1 ? dv[0] & 0xFF : dv.length == 2 ? Ptp.u16(dv, 0) : Ptp.u32(dv, 0);
                         int code = (int) p[0];
                         log.add(String.format("1016 %04X=%d", code, val));
+                        if (remoteProps.containsKey(code)) {
+                            remoteLog.add(String.format("1016 %04X=%d len=%d", code, val, dv.length));
+                            if (remoteSetRc != Ptp.RC_OK) { respond(out, tid, remoteSetRc); continue; }
+                            long[] allowed = remoteValues.get(code);
+                            if (allowed != null && allowed.length > 0) {
+                                boolean found = false;
+                                for (long a : allowed) if (a == val) { found = true; break; }
+                                if (!found) { respond(out, tid, Ptp.RC_GENERAL_ERROR); continue; }
+                            }
+                            remoteProps.put(code, val);
+                            respond(out, tid, Ptp.RC_OK);
+                            continue;
+                        }
                         if (code == FujiWifi.DPC_CAMERA_STATE && omitRemoteReply) {
                             omitRemoteReply = false;
                             continue;
@@ -441,6 +541,86 @@ final class FakeFujiCamera implements Closeable {
                             if (stallCardSwitch) continue;
                             activeCard = (int) val;
                         }
+                        respond(out, tid, Ptp.RC_OK);
+                        continue;
+                    }
+                    if (op == Ptp.OC_FUJI_GET_DEVICE_INFO) { // 0x902B GetDevicePropDescAll
+                        remoteLog.add("902B");
+                        if (!remoteInfoSupported || remoteTypes.isEmpty()) {
+                            respond(out, tid, Ptp.RC_OPERATION_NOT_SUPPORTED);
+                            continue;
+                        }
+                        sendData(out, tid, op, descriptorPayload());
+                        respond(out, tid, Ptp.RC_OK);
+                        continue;
+                    }
+                    if (op == Ptp.OC_FUJI_STEP_SHUTTER || op == Ptp.OC_FUJI_STEP_APERTURE || op == Ptp.OC_FUJI_STEP_BIAS) {
+                        stepCalls.incrementAndGet();
+                        int dir = p.length > 0 ? (int) p[0] : 0;
+                        remoteLog.add(String.format("%04X %d", op, dir));
+                        int code = op == Ptp.OC_FUJI_STEP_SHUTTER ? FujiRemote.PROP_SHUTTER
+                                : op == Ptp.OC_FUJI_STEP_APERTURE ? FujiRemote.PROP_APERTURE : FujiRemote.PROP_BIAS;
+                        long[] list = code == FujiRemote.PROP_APERTURE && lensStops != null
+                                ? lensStops : FujiRemote.dialValues(code, null);
+                        if (list != null && list.length > 0 && remoteProps.containsKey(code)) {
+                            int at = FujiRemote.dialIndexOf(code, remoteProps.get(code), list);
+                            int next = Math.max(0, Math.min(list.length - 1, at + (dir != 0 ? 1 : -1)));
+                            int propType = remoteTypes.getOrDefault(code, FujiRemote.defaultType(code));
+                            remoteProps.put(code, FujiRemote.normalize(propType, list[next]));
+                        }
+                        respond(out, tid, Ptp.RC_OK);
+                        continue;
+                    }
+                    if (op == Ptp.OC_FUJI_LOCK_S1) {
+                        remoteLog.add(String.format("9026 %08X", p.length > 0 ? p[0] & 0xFFFFFFFFL : 0L));
+                        s1Status = 1;
+                        respond(out, tid, Ptp.RC_OK);
+                        sendEvent(FujiLiveView.EVENT_AF_CAPTURE);
+                        continue;
+                    }
+                    if (op == Ptp.OC_FUJI_UNLOCK_S1) {
+                        remoteLog.add("9027");
+                        s1Status = 0;
+                        respond(out, tid, Ptp.RC_OK);
+                        continue;
+                    }
+                    if (op == Ptp.OC_FUJI_CANCEL_CAPTURE) {
+                        remoteLog.add("9030");
+                        respond(out, tid, Ptp.RC_OK);
+                        continue;
+                    }
+                    if (op == Ptp.OC_FUJI_START_MOVIE) {
+                        boolean allowed = movieTid < 0 && p.length == 2 && p[0] == 0 && p[1] == 0
+                                && remoteProps.getOrDefault(FujiRemote.PROP_CAPTURE_MODE, 0L) == 1;
+                        if (allowed && movieRc == Ptp.RC_OK) movieTid = tid;
+                        respond(out, tid, allowed ? movieRc : Ptp.RC_GENERAL_ERROR);
+                        continue;
+                    }
+                    if (op == Ptp.OC_FUJI_STOP_MOVIE) {
+                        boolean allowed = movieTid >= 0 && p.length == 1 && p[0] == movieTid;
+                        if (allowed && movieRc == Ptp.RC_OK) {
+                            remoteLog.add("9021 tid=" + movieTid);
+                            movieTid = -1;
+                            respond(out, tid, Ptp.RC_OK);
+                            sendEvent(FujiLiveView.EVENT_CAPTURE_COMPLETE);
+                        } else respond(out, tid, allowed ? movieRc : Ptp.RC_GENERAL_ERROR);
+                        continue;
+                    }
+                    if (op == Ptp.OC_INITIATE_CAPTURE) {
+                        captureCalls.incrementAndGet();
+                        remoteLog.add("100E " + p.length + " " + (p.length > 1 ? p[0] + "," + p[1] : ""));
+                        if (captureRc != Ptp.RC_OK) { respond(out, tid, captureRc); continue; }
+                        respond(out, tid, Ptp.RC_OK);
+                        sendEvent(0xC004);
+                        sendEvent(FujiLiveView.EVENT_POSTVIEW_READY);
+                        sendEvent(FujiLiveView.EVENT_CAPTURE_COMPLETE);
+                        continue;
+                    }
+                    if (op == Ptp.OC_FUJI_GET_POSTVIEW) {
+                        postviewCalls.incrementAndGet();
+                        remoteLog.add("9022");
+                        if (postview == null) { respond(out, tid, Ptp.RC_GENERAL_ERROR); continue; }
+                        sendData(out, tid, op, postview);
                         respond(out, tid, Ptp.RC_OK);
                         continue;
                     }
@@ -677,6 +857,93 @@ final class FakeFujiCamera implements Closeable {
             } catch (IOException ignored) {
             }
         }
+    }
+
+    /**
+     * The 0x902B payload as the remote app reads it (u0.a): u32 count, then self-sized entries whose
+     * leading u32 is the whole entry length, value width following the PTP type.
+     */
+    private byte[] descriptorPayload() {
+        java.io.ByteArrayOutputStream body = new java.io.ByteArrayOutputStream();
+        List<Integer> codes = new ArrayList<>(remoteTypes.keySet());
+        for (int code : codes) {
+            int type = remoteTypes.get(code);
+            int w = FujiRemote.widthOf(type);
+            if (w == 0) w = 4;
+            long[] range = remoteRanges.get(code);
+            long[] values = remoteValues.getOrDefault(code, new long[0]);
+            long value = remoteProps.getOrDefault(code, 0L);
+            boolean ranged = range != null;
+            int kindBytes = ranged ? 3 * w : 2 + values.length * w;
+            int entryLen = 4 + 2 + 2 + 1 + 2 * w + 1 + kindBytes;
+            byte[] e = new byte[entryLen];
+            Ptp.putU32(e, 0, entryLen);
+            Ptp.putU16(e, 4, code);
+            Ptp.putU16(e, 6, type);
+            e[8] = 1; // writable
+            int p = 9;
+            putTyped(e, p, w, 0);
+            p += w;
+            putTyped(e, p, w, value);
+            p += w;
+            if (ranged) {
+                e[p++] = 1;
+                for (long r : range) { putTyped(e, p, w, r); p += w; }
+            } else {
+                e[p++] = 2;
+                Ptp.putU16(e, p, values.length);
+                p += 2;
+                for (long v : values) { putTyped(e, p, w, v); p += w; }
+            }
+            body.write(e, 0, e.length);
+        }
+        byte[] list = body.toByteArray();
+        byte[] out = new byte[4 + list.length];
+        Ptp.putU32(out, 0, codes.size());
+        System.arraycopy(list, 0, out, 4, list.length);
+        return out;
+    }
+
+    private static void putTyped(byte[] b, int p, int w, long v) {
+        if (w == 1) b[p] = (byte) v;
+        else if (w == 2) Ptp.putU16(b, p, (int) v);
+        else Ptp.putU32(b, p, v);
+    }
+
+    /** The 0xD212 state table: u16 count, then {u16 code, u32 value} pairs. */
+    private byte[] statePayload() {
+        java.util.LinkedHashMap<Integer, Long> all = new java.util.LinkedHashMap<>();
+        List<Integer> codes = new ArrayList<>(remoteProps.keySet());
+        java.util.Collections.sort(codes);
+        for (int code : codes) all.put(code, remoteProps.get(code));
+        all.putIfAbsent(FujiRemote.STATE_S1_AREA, (long) FujiRemote.LOCK_S1_BASE);
+        all.put(FujiRemote.STATE_S1_STATUS, (long) s1Status);
+        byte[] out = new byte[2 + all.size() * 6];
+        Ptp.putU16(out, 0, all.size());
+        int p = 2;
+        for (java.util.Map.Entry<Integer, Long> e : all.entrySet()) {
+            Ptp.putU16(out, p, e.getKey());
+            Ptp.putU32(out, p + 2, e.getValue());
+            p += 6;
+        }
+        return out;
+    }
+
+    /** Pushes one PTP event container on the event socket (55741). */
+    void sendEvent(int code) {
+        Socket c = eventClient;
+        if (c == null) return;
+        try {
+            byte[] e = new byte[12];
+            Ptp.putU32(e, 0, 12);
+            Ptp.putU16(e, 4, Ptp.TYPE_EVENT);
+            Ptp.putU16(e, 6, code);
+            Ptp.putU32(e, 8, 1);
+            synchronized (c) {
+                c.getOutputStream().write(e);
+                c.getOutputStream().flush();
+            }
+        } catch (IOException ignored) { /* client gone */ }
     }
 
     private static void respond(OutputStream out, long tid, int rc) throws IOException {

@@ -9,6 +9,12 @@ import androidx.compose.ui.res.stringResource
 import android.location.Geocoder
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.graphics.toArgb
@@ -110,6 +116,7 @@ internal class MapScreen(
     private val activity: ComponentActivity,
     private val thumbVersion: () -> Int,
     private val onPhoto: (ObjectInfo, List<ObjectInfo>) -> Unit,
+    private val onDownload: (List<ObjectInfo>) -> Boolean,
 ) {
     private var photos by mutableStateOf<List<ObjectInfo>>(emptyList())
     private var albumKeys: Set<String> = emptySet()
@@ -117,6 +124,12 @@ internal class MapScreen(
     private var areaNames by mutableStateOf<Map<Long, String>>(emptyMap())
     private var resolving by mutableStateOf(false)
     private var connected by mutableStateOf(TransferState.connected)
+    private var sizesKnown by mutableStateOf(TransferState.sizesKnown)
+    /** Height of the page (the map plus the sheets over it), for the detail sheet's resting heights. */
+    private var contentH by mutableIntStateOf(0)
+    /** The latest day/place detail shown; kept while its sheet slides away on the way back to the overview. */
+    private class Detail(val keys: Set<String>, val title: String, val photos: List<ObjectInfo>)
+    private var detail: Detail? = null
 
     /** At maximum zoom a marker represents one location or a tight group of photos. */
     private class Zone(
@@ -230,6 +243,7 @@ internal class MapScreen(
     fun update() {
         if (closed) return
         connected = TransferState.connected
+        sizesKnown = TransferState.sizesKnown
         if (TransferState.metaVersion == shownVersion) return
         shownVersion = TransferState.metaVersion
         history = Footprints(TransferState.meta, albumKeys)
@@ -468,7 +482,7 @@ internal class MapScreen(
     @Composable
     private fun Content() {
         val c = MaterialTheme.colorScheme
-        Box(Modifier.fillMaxSize().background(c.background)) {
+        Box(Modifier.fillMaxSize().background(c.background).onSizeChanged { contentH = it.height }) {
             // map area: from under the top bar to the bottom; the sheet lies over it
             Box(
                 Modifier.fillMaxSize().padding(top = 56.dp).onSizeChanged {
@@ -545,17 +559,40 @@ internal class MapScreen(
             ) {
                 Text(stringResource(R.string.map_title), Modifier.weight(1f).padding(start = 2.dp), color = c.onSurface, style = type(20, 28, medium = true))
             }
-            if (selected.isEmpty()) SheetLayer(Modifier.align(Alignment.BottomCenter))
-            else {
-                val details = remember(photos, selected) { photos.filter { MetaStore.key(it) in selected } }
+            val inDetail = selected.isNotEmpty()
+            val detailPhotos = remember(photos, selected) { photos.filter { MetaStore.key(it) in selected } }
+            if (inDetail) {
                 val title = selectedTitle ?: pickedNames().firstOrNull() ?: history.points.firstOrNull { it.first in selected }
                     ?.let { areaNames[Footprints.cell(it.second)] } ?: stringResource(R.string.map_zones_picked)
-                key(selected) {
-                    PlacePhotos(Modifier.align(Alignment.BottomCenter).onSizeChanged { sheetH = it.height },
-                        title, selected.size, details, thumbVersion, ::overview) { item ->
-                        focusSelected(setOf(MetaStore.key(item)))
-                        onPhoto(item, details)
-                    }
+                detail = Detail(selected, title, detailPhotos)
+            }
+            val shown = detail
+            // Overview sheet: slides up again when the detail page comes back to it, slides down when a detail opens.
+            AnimatedVisibility(
+                visible = !inDetail,
+                modifier = Modifier.align(Alignment.BottomCenter),
+                enter = slideInVertically(tween(320, easing = OpticalEnter)) { it } + fadeIn(tween(220, delayMillis = 40)),
+                exit = slideOutVertically(tween(220, easing = OpticalExit)) { it / 4 } + fadeOut(tween(160)),
+            ) { SheetLayer(Modifier) }
+            // Day/place detail sheet: pulls down to its handle to show the map (never back to the overview); the
+            // overview slides in underneath while this one slides away when the user goes back.
+            AnimatedVisibility(
+                visible = inDetail,
+                modifier = Modifier.align(Alignment.BottomCenter),
+                enter = EnterTransition.None,
+                exit = slideOutVertically(tween(240, easing = OpticalExit)) { it } + fadeOut(tween(200)),
+            ) {
+                if (shown != null) key(shown.keys) {
+                    PlacePhotos(
+                        Modifier.fillMaxWidth().onSizeChanged { sheetH = it.height },
+                        shown.title, shown.keys.size, shown.photos, thumbVersion, contentH, connected, sizesKnown,
+                        close = ::overview,
+                        open = { item ->
+                            focusSelected(setOf(MetaStore.key(item)))
+                            onPhoto(item, shown.photos)
+                        },
+                        download = onDownload,
+                    )
                 }
             }
         }

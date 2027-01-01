@@ -166,6 +166,7 @@
     <string name="download_n_of_m">Download %1$d of %2$d</string>
     <string name="download_now">Download now</string>
     <string name="download_title">Download</string>
+    <string name="download_queue_add">Add to download queue</string>
     <string name="batch_progress_label">Overall</string>
     <string name="drag_hint">Touch and hold, then drag to pick several photos at once</string>
     <string name="drop_during">It happened during the download.</string>
@@ -654,6 +655,29 @@
     <string name="live_starting">Starting live view…</string>
     <string name="live_closing">Restoring gallery…</string>
     <string name="live_failed">No live feed. Check the camera mode and try again.</string>
+    <string name="live_shutter">Shutter</string>
+    <string name="live_video">Video</string>
+    <string name="live_to_video">Switch to video</string>
+    <string name="live_to_photo">Switch to photo</string>
+    <string name="live_start_record">Start recording</string>
+    <string name="live_stop_record">Stop recording</string>
+    <string name="live_mode_failed">The camera could not switch modes.</string>
+    <string name="live_record_failed">The camera could not start recording. Check the memory card.</string>
+    <string name="live_stop_failed">Could not stop recording. Try again.</string>
+    <string name="live_last_shot">Last shot</string>
+    <string name="live_p_shutter">Shutter</string>
+    <string name="live_p_aperture">Aperture</string>
+    <string name="live_p_iso">ISO</string>
+    <string name="live_p_bias">EV comp.</string>
+
+    <string name="live_p_film">Film simulation</string>
+    <string name="live_auto">Auto</string>
+    <string name="live_bulb">Bulb</string>
+    <string name="live_no_values">The camera sent no list of values for this setting.</string>
+    <string name="live_done">Done</string>
+    <string name="live_param_failed">Could not change this setting. Try again.</string>
+    <string name="live_shutter_failed">Could not release the shutter. Try again.</string>
+    <string name="live_focus_failed">Could not focus. Try again.</string>
     <string name="perm_location">Precise location</string>
     <string name="perm_location_sub">Verify the camera Wi-Fi name and address. Location sync starts only if you enable it.</string>
     <string name="perm_photos">Photos</string>

@@ -66,6 +66,7 @@ public final class SelfTest {
         bleLocation();
         wifiLiveView();
         wifiLiveAfterMetadata();
+        wifiLiveControls();
         bleAdoptXAppPairing();
         immichSync();
         if (failures > 0) {
@@ -970,6 +971,17 @@ public final class SelfTest {
                     check("gallery still readable after live view", engine.listObjects(null).size() == 1);
                 }
                 check("two live captures on the same connection", cam.openCaptures.get() == 2);
+                List<ObjectInfo> cached = engine.listObjects(null);
+                PtpSession original = engine.session();
+                engine.disconnect();
+                List<ObjectInfo> reopened = engine.listObjects(null, cached, null);
+                FujiLiveView rejoined = engine.liveView();
+                List<byte[]> nextFrames = new java.util.ArrayList<>();
+                rejoined.run(bytes -> { nextFrames.add(bytes); rejoined.stop(); });
+                check("direct live view after disconnect and cached gallery reconnect",
+                        engine.session() != original && reopened.size() == 1 && cam.openCaptures.get() == 3
+                                && nextFrames.size() == 1 && Arrays.equals(jpeg, nextFrames.get(0))
+                                && "1016 DF01=20".equals(lastSet(cam, "DF01")));
                 cam.livePacket = new byte[]{3, 0, 0, 0};
                 boolean rejected = false;
                 try { engine.session().fujiWifi().liveView().run(bytes -> {}); }
@@ -1024,6 +1036,355 @@ public final class SelfTest {
                 check("rejected live entry does not tear down or exit an unchanged gallery",
                         refused && !failed.contains("1016 DF01=20") && cam.refuseLiveMode == 5
                         && engine.session() == original && engine.listObjects(null).size() == 2);
+            } finally { engine.close(); }
+        }
+    }
+
+    static void wifiLiveControls() throws Exception {
+        // ---- remote value formatting (XApp h.L rules; no camera)
+        check("shutter formats to camera notation (bit 31 = 1/N, positive = seconds)",
+                "1/250".equals(FujiRemote.formatShutter(0x8003D090L))
+                        && "1/125".equals(FujiRemote.formatShutter(0x8001E848L))
+                        && "1/80".equals(FujiRemote.formatShutter(0x80013880L))   // real X-H2 D212 value
+                        && "1/4".equals(FujiRemote.formatShutter(0x80000FA0L))
+                        && "1/2.5".equals(FujiRemote.formatShutter(0x800009C4L))
+                        && "1/1.3".equals(FujiRemote.formatShutter(0x80000514L))
+                        && "1/8000".equals(FujiRemote.formatShutter(0x807A1200L))
+                        && "1″".equals(FujiRemote.formatShutter(1000))
+                        && "2″".equals(FujiRemote.formatShutter(2000))
+                        && "1.3″".equals(FujiRemote.formatShutter(1300))
+                        && "25″".equals(FujiRemote.formatShutter(25000))
+                        && "30″".equals(FujiRemote.formatShutter(30000))
+                        && "AUTO".equals(FujiRemote.formatShutter(0))
+                        && FujiRemote.NONE.equals(FujiRemote.formatShutter(0xFFFFFFFFL)));
+        check("aperture formats from f x 100", "f/2.8".equals(FujiRemote.formatAperture(280))
+                && "f/5.6".equals(FujiRemote.formatAperture(560))
+                && "f/10.0".equals(FujiRemote.formatAperture(1000))
+                && FujiRemote.NONE.equals(FujiRemote.formatAperture(0)));
+        check("iso formats (low 24 bits, bit 31 = auto ceiling, -1 = auto)", "800".equals(FujiRemote.formatIso(800))
+                && "12800".equals(FujiRemote.formatIso(0x40003200L))
+                && "100".equals(FujiRemote.formatIso(0x40000064L))
+                && "AUTO".equals(FujiRemote.formatIso(0xFFFFFFFFL))
+                && "AUTO≤400".equals(FujiRemote.formatIso(0x80000190L))
+                && "AUTO≤3200".equals(FujiRemote.formatIso(0x80000C80L))
+                && FujiRemote.NONE.equals(FujiRemote.formatIso(0)));
+        check("bias formats signed thousandths", "+0.3".equals(FujiRemote.formatBias(333))
+                && "+0.7".equals(FujiRemote.formatBias(667))
+                && "0.0".equals(FujiRemote.formatBias(0))
+                && "-0.3".equals(FujiRemote.formatBias(0xFEB3L))
+                && "-0.3".equals(FujiRemote.formatBias(0xFFFFFEB3L))
+                && "-2.0".equals(FujiRemote.formatBias(0xFFFFF830L)));
+        check("film names follow FP_FujiSim", "Provia".equals(FujiRemote.formatFilm(1))
+                && "Classic Chrome".equals(FujiRemote.formatFilm(11))
+                && "Monocromo +R".equals(FujiRemote.formatFilm(8))
+                && "Reala Ace".equals(FujiRemote.formatFilm(20))
+                && FujiRemote.NONE.equals(FujiRemote.formatFilm(-1)));
+
+        // ---- fixed dial tables for the stepped parameters (XApp h.O / h.I / h.J / h.t)
+        long[] apertureDial = FujiRemote.dialValues(FujiRemote.PROP_APERTURE, null);
+        long[] shutterDial = FujiRemote.dialValues(FujiRemote.PROP_SHUTTER, null);
+        long[] biasDial = FujiRemote.dialValues(FujiRemote.PROP_BIAS, null);
+        check("fixed dial tables match XApp: 28 apertures, 69 shutters, 19 biases",
+                apertureDial.length == 28 && apertureDial[0] == 100 && apertureDial[13] == 450
+                        && apertureDial[27] == 2200
+                        && shutterDial.length == 69 && shutterDial[0] == 30000 && shutterDial[15] == 1000
+                        && shutterDial[16] == (0x80000000L | 1300) && shutterDial[34] == (0x80000000L | 80000)
+                        && shutterDial[68] == (0x80000000L | 180000000)
+                        && biasDial.length == 19 && biasDial[0] == 0xF448L && biasDial[9] == 0
+                        && biasDial[10] == 333 && biasDial[18] == 3000
+                        && FujiRemote.stepOpcode(FujiRemote.PROP_SHUTTER) == Ptp.OC_FUJI_STEP_SHUTTER
+                        && FujiRemote.stepOpcode(FujiRemote.PROP_APERTURE) == Ptp.OC_FUJI_STEP_APERTURE
+                        && FujiRemote.stepOpcode(FujiRemote.PROP_BIAS) == Ptp.OC_FUJI_STEP_BIAS
+                        && FujiRemote.stepOpcode(FujiRemote.PROP_ISO) == 0);
+        check("dial position is the notch nearest the camera value",
+                FujiRemote.dialIndexOf(FujiRemote.PROP_SHUTTER, 0x80013880L, shutterDial) == 34
+                        && FujiRemote.dialIndexOf(FujiRemote.PROP_APERTURE, 450, apertureDial) == 13
+                        && FujiRemote.dialIndexOf(FujiRemote.PROP_APERTURE, 460, apertureDial) == 13
+                        && FujiRemote.dialIndexOf(FujiRemote.PROP_BIAS, 0xFFFEB3L & 0xFFFFFFL, biasDial) == 8
+                        && FujiRemote.dialIndexOf(FujiRemote.PROP_BIAS, 0xFEB3L, biasDial) == 8
+                        && FujiRemote.dialIndexOf(FujiRemote.PROP_BIAS, 0, biasDial) == 9);
+        // list-driven properties keep the camera's 0x902B list, minus sentinels / dead entries
+        long[] isoDial = FujiRemote.dialValues(FujiRemote.PROP_ISO,
+                new long[]{0xFFFFFFFFL, 0, 100, 0x80000C80L, 999999, 3200});
+        check("iso dial keeps only printable camera list entries",
+                Arrays.equals(new long[]{0xFFFFFFFFL, 100, 0x80000C80L, 3200}, isoDial));
+        check("lens list rejects sparse samples missing the current aperture and malformed array sizes",
+                FujiRemote.apertureList(new long[]{350, 530, 710, 1000, 1100, 1600, 65535}, 450).length == 0
+                        && FujiRemote.lensNumbers(new byte[]{2, 0, 0, 0, 0, 1}).length == 0);
+        check("aperture dial uses ordered real stops and skips invalid entries",
+                Arrays.equals(new long[]{400, 450, 500, 560}, FujiRemote.dialValues(FujiRemote.PROP_APERTURE,
+                        new long[]{0, 560, 500, 450, 400, 65535, 450})));
+
+        // ---- 0x902B descriptor layout: u32 count, entries sized including their 4-byte header,
+        // values one/two/four bytes by PTP type; kind 1 = start/stop/step range, kind 2 = list
+        java.io.ByteArrayOutputStream desc = new java.io.ByteArrayOutputStream();
+        desc.write(new byte[]{2, 0, 0, 0}, 0, 4);
+        byte[] e1 = new byte[20];
+        Ptp.putU32(e1, 0, 20);
+        Ptp.putU16(e1, 4, FujiRemote.PROP_APERTURE);
+        Ptp.putU16(e1, 6, 4);
+        e1[8] = 1;
+        Ptp.putU16(e1, 9, 280);   // default
+        Ptp.putU16(e1, 11, 400);  // current
+        e1[13] = 1;               // range
+        Ptp.putU16(e1, 14, 280);
+        Ptp.putU16(e1, 16, 560);
+        Ptp.putU16(e1, 18, 140);
+        desc.write(e1, 0, e1.length);
+        byte[] e2 = new byte[32];
+        Ptp.putU32(e2, 0, 32);
+        Ptp.putU16(e2, 4, FujiRemote.PROP_ISO);
+        Ptp.putU16(e2, 6, 6);
+        e2[8] = 1;
+        Ptp.putU32(e2, 9, 800);   // default
+        Ptp.putU32(e2, 13, 800);  // current
+        e2[17] = 2;               // list
+        Ptp.putU16(e2, 18, 3);
+        Ptp.putU32(e2, 20, 200);
+        Ptp.putU32(e2, 24, 800);
+        Ptp.putU32(e2, 28, 3200);
+        desc.write(e2, 0, e2.length);
+        java.util.Map<Integer, FujiRemote.Prop> parsed = FujiRemote.parseDescriptors(desc.toByteArray());
+        check("descriptor entries sized with their header; range and list kinds",
+                parsed.size() == 2
+                        && parsed.get(FujiRemote.PROP_APERTURE).type == 4
+                        && parsed.get(FujiRemote.PROP_APERTURE).flags == 1
+                        && parsed.get(FujiRemote.PROP_APERTURE).current == 400
+                        && Arrays.equals(new long[]{280, 420, 560}, parsed.get(FujiRemote.PROP_APERTURE).values)
+                        && parsed.get(FujiRemote.PROP_ISO).wide()
+                        && parsed.get(FujiRemote.PROP_ISO).current == 800
+                        && Arrays.equals(new long[]{200, 800, 3200}, parsed.get(FujiRemote.PROP_ISO).values));
+        check("truncated descriptor payload parses to nothing", FujiRemote.parseDescriptors(new byte[]{1, 0, 0, 0, 6}).isEmpty()
+                && FujiRemote.parseDescriptors(null).isEmpty());
+
+        // ---- remote controls over a running live view
+        try (FakeFujiCamera cam = new FakeFujiCamera()) {
+            byte[] jpeg = exifJpeg(false, false);
+            cam.objects.add(new FakeFujiCamera.Obj("LIVE.JPG", 0x3801, jpeg, jpeg.length));
+            cam.livePacket = new byte[jpeg.length + 4];
+            Ptp.putU32(cam.livePacket, 0, cam.livePacket.length);
+            System.arraycopy(jpeg, 0, cam.livePacket, 4, jpeg.length);
+            cam.liveRepeat = true;
+            int[] ports = cam.openSidePorts();
+            // Sparse 0x902B samples, but the mounted lens reports a complete separate f/4 scale.
+            cam.lensStops = new long[]{400, 450, 500, 560, 640, 710, 800, 900, 1000, 1100, 1300, 1400, 1600};
+            cam.remote(FujiRemote.PROP_CAPTURE_MODE, 2, 0, 0, 1);
+            cam.remote(FujiRemote.PROP_REC_MODE, 4, 1, 0, 1);
+            cam.remote(FujiRemote.PROP_MOVIE_ISO, 6, 800, 400, 800, 1250);
+            cam.remote(FujiRemote.PROP_SHUTTER, 6, 0x80013880L, 0, 0xFFFFFFFFL);
+            cam.remote(FujiRemote.PROP_APERTURE, 4, 450, 350, 530, 710, 1000, 1100, 1600, 65535);
+            cam.remote(FujiRemote.PROP_ISO, 6, 3200, 3200, 400, 0x80000190L, 1600, 3200, 0x40000040L);
+            cam.remote(FujiRemote.PROP_BIAS, 3, 0);
+            cam.remote(FujiRemote.PROP_FILM, 4, 11, 1, 2, 3, 11, 12, 17);
+            cam.postview = jpeg;
+            FujiWifi.Options options = new FujiWifi.Options();
+            options.eventPort = ports[0];
+            options.liveViewPort = ports[1];
+            TransferEngine engine = engine(cam, options, new Notes());
+            try {
+                engine.listObjects(null);
+                FujiLiveView live = engine.liveView();
+                java.util.List<byte[]> received = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+                Thread runner = new Thread(() -> {
+                    try { live.run(bytes -> received.add(bytes)); } catch (java.io.IOException ignored) { }
+                }, "live-controls-a");
+                runner.start();
+                long deadline = System.currentTimeMillis() + 5000;
+                while (!live.isLive() && System.currentTimeMillis() < deadline) Thread.sleep(20);
+                check("live view open, remote commands accepted", live.isLive());
+                while ((received.isEmpty() || cam.eventClient == null) && System.currentTimeMillis() < deadline) Thread.sleep(20);
+
+                java.util.Map<Integer, FujiRemote.Prop> props = live.loadProps();
+
+                check("values read from D212 (shutter 1/80, aperture f/4.5, ISO 3200, bias 0, film 11)",
+                        props.get(FujiRemote.PROP_SHUTTER).current == 0x80013880L
+                                && props.get(FujiRemote.PROP_SHUTTER).type == 6
+                                && props.get(FujiRemote.PROP_APERTURE).current == 450
+                                && props.get(FujiRemote.PROP_ISO).current == 3200
+                                && props.get(FujiRemote.PROP_BIAS).current == 0
+                                && props.get(FujiRemote.PROP_FILM).current == 11);
+                check("lens scale overrides sparse samples and ISO values are unique",
+                        Arrays.equals(FujiRemote.dialValues(FujiRemote.PROP_SHUTTER, props.get(FujiRemote.PROP_SHUTTER).values), shutterDial)
+                                && Arrays.equals(live.dialValues(FujiRemote.PROP_APERTURE), cam.lensStops)
+                                && Arrays.equals(FujiRemote.dialValues(FujiRemote.PROP_BIAS, props.get(FujiRemote.PROP_BIAS).values), biasDial)
+                                && Arrays.equals(FujiRemote.dialValues(FujiRemote.PROP_ISO, props.get(FujiRemote.PROP_ISO).values),
+                                        new long[]{3200, 400, 0x80000190L, 1600, 0x40000040L}));
+
+                // Shutter 1/80 -> 1/125: two notches up on the body's own dial (0x902C), never 1016.
+                long now = live.setProp(FujiRemote.PROP_SHUTTER, 0x8001E848L);
+                check("shutter stepped up two notches to 1/125 with 0x902C",
+                        now == 0x8001E848L && cam.remoteProps.get(FujiRemote.PROP_SHUTTER) == 0x8001E848L
+                                && count(cam.remoteLog, "902C 1") == 2 && count(cam.remoteLog, "902C 0") == 0
+                                && count(cam.remoteLog, "1016 D240") == 0);
+                // Aperture f/4.5 -> f/5.6: two notches up (0x902D).
+                now = live.setProp(FujiRemote.PROP_APERTURE, 560);
+                check("aperture stepped up two notches to f/5.6 with 0x902D",
+                        now == 560 && cam.remoteProps.get(FujiRemote.PROP_APERTURE) == 560
+                                && count(cam.remoteLog, "902D 1") == 2 && count(cam.remoteLog, "1016 5007") == 0);
+                // Exposure bias 0 -> -0.3 EV: one notch down (0x902E 0), then back up two to +0.3.
+                now = live.setProp(FujiRemote.PROP_BIAS, 0xFEB3L);
+                check("bias stepped down to -0.3 EV with 0x902E",
+                        now == 0xFEB3L && cam.remoteProps.get(FujiRemote.PROP_BIAS) == 0xFEB3L
+                                && count(cam.remoteLog, "902E 0") == 1 && count(cam.remoteLog, "1016 5010") == 0);
+                now = live.setProp(FujiRemote.PROP_BIAS, 0x014DL); // +0.333 EV
+                check("bias stepped up two notches to +0.3 EV",
+                        now == 0x014DL && count(cam.remoteLog, "902E 1") == 2);
+                // An out-of-range request must stop at f/4, without sending an extra step.
+                now = live.setProp(FujiRemote.PROP_APERTURE, 100);
+                check("f/4 lens never offers f/3.5 and clamps even direct out-of-bounds requests",
+                        now == 400 && count(cam.remoteLog, "902D 0") == 3);
+                int before = cam.stepCalls.get();
+                now = live.setProp(FujiRemote.PROP_APERTURE, 100);
+                check("target already in place sends no step", now == 400 && cam.stepCalls.get() == before);
+                cam.remoteProps.put(FujiRemote.PROP_APERTURE, 1600L);
+                check("lens upper bound clamps at f/16", live.setProp(FujiRemote.PROP_APERTURE, 2200) == 1600
+                        && cam.stepCalls.get() == before);
+                cam.remoteProps.put(FujiRemote.PROP_APERTURE, 400L);
+                long[] originalLens = cam.lensStops;
+                cam.lensStops = new long[]{560, 640, 710, 800, 900, 1000, 1100, 1300, 1400, 1600};
+                cam.remoteProps.put(FujiRemote.PROP_APERTURE, 560L);
+                live.refreshLens();
+                check("reopening the dial after zoom uses the new f/5.6 limit",
+                        live.dialValues(FujiRemote.PROP_APERTURE)[0] == 560
+                                && live.setProp(FujiRemote.PROP_APERTURE, 400) == 560 && cam.stepCalls.get() == before);
+                cam.lensStops = originalLens;
+                cam.remoteProps.put(FujiRemote.PROP_APERTURE, 400L);
+                live.refreshLens();
+                live.setProp(FujiRemote.PROP_BIAS, 0);
+                live.setProp(FujiRemote.PROP_BIAS, 333);
+                live.setProp(FujiRemote.PROP_ISO, 1600);
+                live.setProp(FujiRemote.PROP_FILM, 17);
+                check("iso and film still written directly with 1016",
+                        live.readValue(FujiRemote.PROP_FILM) == 17
+                                && live.readValue(FujiRemote.PROP_ISO) == 1600
+                                && cam.remoteLog.contains("1016 D02A=1600 len=4")
+                                && cam.remoteLog.contains("1016 D001=17 len=2"));
+                java.util.Map<Integer, Long> refreshed = live.refreshValues();
+                check("state refresh returns the values in use",
+                        refreshed.get(FujiRemote.PROP_SHUTTER) == 0x8001E848L
+                                && refreshed.get(FujiRemote.PROP_APERTURE) == 400
+                                && refreshed.get(FujiRemote.PROP_BIAS) == 0x014DL
+                                && refreshed.get(FujiRemote.PROP_FILM) == 17);
+
+                check("tap-to-focus locks S1 on the grid cell using D17C's high word",
+                        live.focusAt(7, 5, 3000) && cam.remoteLog.contains("9026 03020705") && live.isFocusLocked());
+                live.unlockFocus();
+                check("unlock releases S1", !live.isFocusLocked() && cam.s1Status == 0);
+                check("grid covers 13 x 9 cells (edge cell 13,9)", live.focusAt(13, 9, 3000)
+                        && cam.remoteLog.contains("9026 03020D09"));
+                live.setProp(FujiRemote.PROP_FILM, 12);
+                int unlocks = 0;
+                for (String entry : cam.remoteLog) if ("9027".equals(entry)) unlocks++;
+                check("changing a parameter releases the focus lock first",
+                        unlocks == 2 && !live.isFocusLocked() && live.readValue(FujiRemote.PROP_FILM) == 12);
+
+                live.resetCaptureSignal();
+                int rc = live.capture();
+                check("InitiateCapture sends params 0,0", rc == Ptp.RC_OK && cam.captureCalls.get() == 1
+                        && cam.remoteLog.contains("100E 2 0,0"));
+                check("postview-ready event (0xC001) received on the event socket", live.awaitCaptureReady(3000));
+                byte[] back = live.postview();
+                check("GetPostview returns the shot just taken", back != null && Arrays.equals(jpeg, back)
+                        && cam.postviewCalls.get() == 1);
+                cam.postview = null;
+                check("no postview ready -> null", live.postview() == null);
+                cam.captureRc = Ptp.RC_GENERAL_ERROR;
+                live.resetCaptureSignal();
+                check("refused shutter returns the camera code", live.capture() == Ptp.RC_GENERAL_ERROR);
+                cam.captureRc = Ptp.RC_OK;
+
+                cam.remoteSetRc = Ptp.RC_GENERAL_ERROR;
+                try { live.setMovieMode(true); } catch (java.io.IOException expected) { }
+                check("refused switch keeps photo mode", !live.isMovieMode() && !live.isRecording());
+                cam.remoteSetRc = Ptp.RC_OK;
+                live.setMovieMode(true);
+                check("video mode confirmed, one-byte D246, separate ISO scale",
+                        live.isMovieMode() && cam.remoteLog.contains("1016 D246=1 len=1")
+                                && live.properties().get(FujiRemote.PROP_ISO).current == 800
+                                && Arrays.equals(live.dialValues(FujiRemote.PROP_ISO), new long[]{400,800,1250}));
+                check("movie ISO never overwrites photo ISO", live.setProp(FujiRemote.PROP_ISO, 1250) == 1250
+                        && live.refreshValues().get(FujiRemote.PROP_ISO) == 1250
+                        && cam.remoteProps.get(FujiRemote.PROP_ISO) == 1600);
+                cam.movieRc = Ptp.RC_GENERAL_ERROR;
+                try { live.startMovie(); } catch (java.io.IOException expected) { }
+                check("rejected movie start does not record", !live.isRecording() && cam.movieTid < 0);
+                cam.movieRc = Ptp.RC_OK;
+                live.startMovie();
+                long movieId = cam.movieTid;
+                int shots = cam.captureCalls.get();
+                try { live.capture(); } catch (java.io.IOException expected) { }
+                try { live.setMovieMode(false); } catch (java.io.IOException expected) { }
+                check("recording blocks still capture and mode change", movieId >= 0 && live.isRecording()
+                        && live.isMovieMode() && shots == cam.captureCalls.get());
+                cam.movieRc = Ptp.RC_GENERAL_ERROR;
+                try { live.stopMovie(); } catch (java.io.IOException expected) { }
+                check("refused stop stays recording", live.isRecording() && cam.movieTid == movieId);
+                cam.movieRc = Ptp.RC_OK;
+                live.stopMovie();
+                check("stop references the movie transaction", !live.isRecording() && cam.movieTid < 0
+                        && cam.remoteLog.contains("9021 tid=" + movieId));
+                live.setMovieMode(false);
+                check("back to photo restores photo ISO", !live.isMovieMode()
+                        && live.properties().get(FujiRemote.PROP_ISO).current == 1600);
+                live.setMovieMode(true);
+                live.startMovie();
+                cam.movieTid = -1;
+                cam.sendEvent(FujiLiveView.EVENT_CAPTURE_COMPLETE);
+                deadline = System.currentTimeMillis() + 2000;
+                while (live.isRecording() && System.currentTimeMillis() < deadline) Thread.sleep(20);
+                check("camera can finish a recording before the user presses stop", !live.isRecording());
+                live.startMovie();
+                live.focusAt(2, 2, 3000);
+                live.stop();
+                runner.join(4000);
+                check("leaving live view ends the clip and resets D246", !runner.isAlive() && cam.movieTid < 0
+                        && cam.remoteProps.get(FujiRemote.PROP_CAPTURE_MODE) == 0);
+                check("live view closes cleanly, returns to the gallery and releases S1", !live.isLive()
+                        && "1016 DF01=20".equals(lastSet(cam, "DF01")) && cam.s1Status == 0);
+
+                // ---- body that refuses 0x902B and 0xD212: values still readable/settable, no lists
+                cam.remoteInfoSupported = false;
+                cam.stateSupported = false;
+                cam.reportLensStops = false;
+                cam.remoteLog.clear();
+                cam.postview = jpeg;
+                received.clear();
+                FujiLiveView bare = engine.liveView();
+                Thread runner2 = new Thread(() -> {
+                    try { bare.run(bytes -> received.add(bytes)); } catch (java.io.IOException ignored) { }
+                }, "live-controls-b");
+                runner2.start();
+                deadline = System.currentTimeMillis() + 5000;
+                while (!bare.isLive() && System.currentTimeMillis() < deadline) Thread.sleep(20);
+                java.util.Map<Integer, FujiRemote.Prop> plain = bare.loadProps();
+                check("without descriptors: default widths, values from GetDevicePropValue",
+                        plain.get(FujiRemote.PROP_SHUTTER).current == 0x8001E848L && plain.get(FujiRemote.PROP_SHUTTER).wide()
+                                && plain.get(FujiRemote.PROP_SHUTTER).values.length == 0
+                                && plain.get(FujiRemote.PROP_APERTURE).current == 400 && !plain.get(FujiRemote.PROP_APERTURE).wide()
+                                && plain.get(FujiRemote.PROP_ISO).current == 1600
+                                && plain.get(FujiRemote.PROP_BIAS).current == 0x014DL
+                                && plain.get(FujiRemote.PROP_FILM).current == 12);
+                try { bare.setMovieMode(true); } catch (java.io.IOException expected) { }
+                check("no capture mode descriptor keeps still photography available", !bare.isMovieMode()
+                        && !cam.remoteLog.contains("1016 D246=1 len=1"));
+                check("without lens list a blocked step learns the f/4 boundary",
+                        bare.setProp(FujiRemote.PROP_APERTURE, 350) == 400
+                                && bare.dialValues(FujiRemote.PROP_APERTURE)[0] == 400);
+                check("numeric fallback shows f/4.0, f/4.5 and f/5.0 at the lens limit",
+                        Arrays.equals(Arrays.copyOf(bare.dialValues(FujiRemote.PROP_APERTURE), 3), new long[]{400,450,500}));
+                check("newer dial target interrupts stale steps",
+                        bare.stepTo(FujiRemote.PROP_APERTURE, 1600, () -> count(cam.remoteLog, "902D 1") > 0) == 450);
+                // No D212: the current value for each step comes from 1015, and steps still walk the dial.
+                long bareNow = bare.setProp(FujiRemote.PROP_APERTURE, 560);
+                check("stepping works without D212 (current from 1015)",
+                        bareNow == 560 && cam.remoteProps.get(FujiRemote.PROP_APERTURE) == 560
+                                && count(cam.remoteLog, "902D 1") == 3);
+                bare.setProp(FujiRemote.PROP_FILM, 3);
+                check("without descriptors a 16-bit property is still written correctly",
+                        cam.remoteProps.get(FujiRemote.PROP_FILM) == 3 && cam.remoteLog.contains("1016 D001=3 len=2"));
+                bare.stop();
+                runner2.join(4000);
+                check("gallery readable after remote live view", engine.listObjects(null).size() == 1);
             } finally { engine.close(); }
         }
     }
@@ -1857,6 +2218,14 @@ public final class SelfTest {
             for (String e : cam.log) if (e.startsWith("1016 " + code + "=")) r = e;
         }
         return r;
+    }
+
+    static int count(java.util.List<String> log, String prefix) {
+        int n = 0;
+        synchronized (log) {
+            for (String e : log) if (e.startsWith(prefix)) n++;
+        }
+        return n;
     }
 
     static void queueDroppingCamera() throws Exception {
