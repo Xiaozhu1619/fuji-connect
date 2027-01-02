@@ -1,0 +1,38 @@
+name: 提议新功能
+description: 为「富士互联」提议新功能
+body:
+  - type: textarea
+    id: feature
+    attributes:
+      label: 你需要什么功能？
+      placeholder: 我想要富士互联加入一个富士百科。
+    validations:
+      required: true
+
+  - type: dropdown
+    id: location
+    attributes:
+      label: 这个功能想要添加到何处
+      options:
+        - 作为一个单独的新功能入口
+        - 连接
+        - 图传
+        - 相册
+        - 足迹
+        - 边框
+        - 设置
+        - 界面与交互（UI）
+        - 其他
+    validations:
+      required: true
+
+  - type: dropdown
+    id: xapp
+    attributes:
+      label: XApp官方是否有这一功能？
+      options:
+        - XApp有这个功能了
+        - 这个功能XApp没有
+        - 不确定
+    validations:
+      required: true
