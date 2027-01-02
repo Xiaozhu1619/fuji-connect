@@ -1,0 +1,52 @@
+name: 问题报告
+description: 报告一个 Bug，帮助我们修复
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！请尽量填写完整。
+
+  - type: textarea
+    id: bug
+    attributes:
+      label: 出现了什么 bug？
+      description: 用一句话简要概括这个 bug 是什么。
+      placeholder: 请清晰、简洁地描述这个 bug 是什么。
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 进行了什么操作？在哪一步出现的问题？
+      description: 请按顺序描述复现步骤，并指出卡在哪一步。
+      placeholder: 例如：连接到相册时，卡在了第一步蓝牙连接
+    validations:
+      required: true
+
+  - type: textarea
+    id: camera
+    attributes:
+      label: 相机的型号与固件版本
+      description: 按住 DISP/BACK 按钮开机，进入固件升级页面查看相机当前版本；查看后按取消升级按钮即可，不会对相机固件做任何更改。
+      placeholder: 例如：X-H2，5.2.0 官方固件
+    validations:
+      required: true
+
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: 截图
+      description: 如果适用，请添加截图以帮助说明你遇到的问题（可直接粘贴或拖入图片）。
+    validations:
+      required: false
+
+  - type: textarea
+    id: context
+    attributes:
+      label: 补充信息
+      description: 在此添加有关该问题的其他上下文信息。
+    validations:
+      required: false
